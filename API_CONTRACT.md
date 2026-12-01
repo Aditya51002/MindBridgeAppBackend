@@ -388,7 +388,7 @@ Empty body or `{ "success": true }`.
 
 ## 6. Offline-First Sync Endpoints (`IMPLEMENTED (Backend)`)
 
-> Both endpoints require a Bearer token. Records are scoped to the authenticated user. Sync records are identified by `(userId, entityId)`, older updates are ignored, and deletes are retained as tombstones.
+> Both endpoints require a Bearer token. Records are scoped to the authenticated user. Sync records are identified by `(userId, entityId)`, older updates are ignored, and deletes are retained as tombstones. Payload timestamps may be ISO-8601 strings or epoch milliseconds. Pull also tracks server sync time so offline writes with older client timestamps are still delivered after the current cursor.
 
 ### 6.1 Push Outbox Changes
 - **Endpoint:** `POST /api/v1/sync/push`

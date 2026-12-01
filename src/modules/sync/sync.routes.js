@@ -1,19 +1,21 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { logger } from '../../config/logger.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
 import { validateBody } from '../../middleware/validate.middleware.js';
 import { StudyTask } from '../../models/planner.model.js';
 import { JournalEntry, MoodCheckIn } from '../../models/wellness.model.js';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const timestamp = z.union([z.string().datetime({ offset: true }), z.number().int().nonnegative()]);
 const moodSchema = z.object({
   id: z.string().min(1),
   mood: z.enum(['VERY_HAPPY', 'HAPPY', 'NEUTRAL', 'LOW', 'VERY_LOW']),
   intensity: z.number().int().min(1).max(5),
   note: z.string().max(2000).nullable().optional(),
   localDate: date,
-  createdAt: z.string().datetime({ offset: true }).optional(),
-  updatedAt: z.string().datetime({ offset: true }),
+  createdAt: timestamp.optional(),
+  updatedAt: timestamp.optional(),
   isDeleted: z.boolean().optional(),
 });
 const journalSchema = z.object({
@@ -22,8 +24,8 @@ const journalSchema = z.object({
   prompt: z.string().trim().min(1).max(500),
   content: z.string().trim().min(1).max(10000),
   mood: z.enum(['VERY_HAPPY', 'HAPPY', 'NEUTRAL', 'LOW', 'VERY_LOW']).nullable().optional(),
-  createdAt: z.string().datetime({ offset: true }).optional(),
-  updatedAt: z.string().datetime({ offset: true }),
+  createdAt: timestamp.optional(),
+  updatedAt: timestamp.optional(),
   isDeleted: z.boolean().optional(),
 });
 const taskSchema = z.object({
@@ -36,9 +38,9 @@ const taskSchema = z.object({
   estimatedDurationMinutes: z.number().int().min(1).max(1440).optional(),
   priority: z.enum(['LOW', 'MEDIUM', 'HIGH']),
   status: z.enum(['PENDING', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']),
-  createdAt: z.string().datetime({ offset: true }).optional(),
-  updatedAt: z.string().datetime({ offset: true }),
-  completedAt: z.string().datetime({ offset: true }).nullable().optional(),
+  createdAt: timestamp.optional(),
+  updatedAt: timestamp.optional(),
+  completedAt: timestamp.nullable().optional(),
   studyPlanId: z.string().nullable().optional(),
   source: z.enum(['MANUAL', 'AI_GENERATED']),
   isDeleted: z.boolean().optional(),
@@ -51,7 +53,7 @@ const pushSchema = z.object({
     entityId: z.string().min(1).max(200),
     operation: z.enum(['CREATE', 'UPDATE', 'DELETE']),
     payloadJson: z.string().max(100_000),
-    clientUpdatedAt: z.number().int().nonnegative(),
+    clientUpdatedAt: z.number().int().min(0).max(8_640_000_000_000_000),
   })).max(500),
 });
 
@@ -70,14 +72,18 @@ const configurations = {
   },
 };
 
-function toEntity(payload, fields, syncId) {
-  const entity = { syncId };
+function asDate(value) {
+  return value instanceof Date ? value : new Date(value);
+}
+
+function toEntity(payload, fields, syncId, clientUpdatedAt) {
+  const entity = { syncId, syncAt: new Date() };
   for (const field of fields) {
     if (payload[field] !== undefined) entity[field] = payload[field];
   }
-  if (entity.completedAt) entity.completedAt = new Date(entity.completedAt);
-  entity.createdAt = payload.createdAt ? new Date(payload.createdAt) : new Date(payload.updatedAt);
-  entity.updatedAt = new Date(payload.updatedAt);
+  if (entity.completedAt != null) entity.completedAt = asDate(entity.completedAt);
+  entity.createdAt = payload.createdAt != null ? asDate(payload.createdAt) : new Date(clientUpdatedAt);
+  entity.updatedAt = asDate(payload.updatedAt ?? clientUpdatedAt);
   return entity;
 }
 
@@ -87,7 +93,7 @@ async function applyItem(userId, item) {
   const payload = config.schema.parse(rawPayload);
   if (payload.id !== item.entityId) throw new Error('entityId must match payload id.');
 
-  const entity = toEntity(payload, config.fields, item.entityId);
+  const entity = toEntity(payload, config.fields, item.entityId, item.clientUpdatedAt);
   entity.isDeleted = item.operation === 'DELETE' || payload.isDeleted === true;
 
   let existing = await config.model.findOne({ userId, syncId: item.entityId });
@@ -126,7 +132,7 @@ async function applyItem(userId, item) {
 
 function serialize(record) {
   const value = record.toObject ? record.toObject() : record;
-  const { _id, syncId, userId, __v, ...fields } = value;
+  const { _id, syncId, syncAt, userId, __v, ...fields } = value;
   return { id: syncId ?? String(_id), ...fields };
 }
 
@@ -144,6 +150,7 @@ router.post('/push', validateBody(pushSchema), async (req, res, next) => {
         failed.push({ outboxId: item.outboxId, reason: err?.issues?.map((issue) => issue.message).join('; ') || err.message || 'Unable to sync item.' });
       }
     }
+    logger.info({ itemCount: req.body.items.length, syncedCount: syncedIds.length, failedCount: failed.length }, 'Sync push completed');
     res.json({ syncedIds, failed, serverTimestamp: Date.now() });
   } catch (err) {
     next(err);
@@ -156,11 +163,12 @@ router.get('/pull', async (req, res, next) => {
     if (!Number.isSafeInteger(since) || since < 0) {
       return res.status(400).json({ status: 400, code: 'BAD_REQUEST', message: 'since must be a non-negative epoch millisecond value.' });
     }
-    const updatedAt = { $gt: new Date(since) };
+    const sinceDate = new Date(since);
+    const delta = { $or: [{ updatedAt: { $gt: sinceDate } }, { syncAt: { $gt: sinceDate } }] };
     const [moods, journals, studyTasks] = await Promise.all([
-      MoodCheckIn.find({ userId: req.user.id, updatedAt }).sort({ updatedAt: 1 }),
-      JournalEntry.find({ userId: req.user.id, updatedAt }).sort({ updatedAt: 1 }),
-      StudyTask.find({ userId: req.user.id, updatedAt }).sort({ updatedAt: 1 }),
+      MoodCheckIn.find({ userId: req.user.id, ...delta }).sort({ updatedAt: 1 }),
+      JournalEntry.find({ userId: req.user.id, ...delta }).sort({ updatedAt: 1 }),
+      StudyTask.find({ userId: req.user.id, ...delta }).sort({ updatedAt: 1 }),
     ]);
     res.json({
       serverTimestamp: Date.now(),

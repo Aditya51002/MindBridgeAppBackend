@@ -5,6 +5,7 @@ const timestamps = { timestamps: true };
 const moodCheckInSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   syncId: { type: String },
+  syncAt: { type: Date },
   isDeleted: { type: Boolean, default: false },
   localDate: { type: String, required: true },
   mood: { type: String, enum: ['VERY_HAPPY', 'HAPPY', 'NEUTRAL', 'LOW', 'VERY_LOW'], required: true },
@@ -30,6 +31,7 @@ const assessmentSchema = new mongoose.Schema({
 const journalSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   syncId: { type: String },
+  syncAt: { type: Date },
   isDeleted: { type: Boolean, default: false },
   date: { type: String, required: true },
   prompt: { type: String, required: true, maxlength: 500 },

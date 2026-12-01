@@ -18,6 +18,7 @@ const studyPlanSchema = new mongoose.Schema({
 const taskSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   syncId: { type: String },
+  syncAt: { type: Date },
   isDeleted: { type: Boolean, default: false },
   subjectId: { type: String },
   title: { type: String, required: true, maxlength: 300 },
