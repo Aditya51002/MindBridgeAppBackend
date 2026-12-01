@@ -123,6 +123,19 @@ describe('Phase 1 Backend Foundation', () => {
     expect(() =>
       validateEnv({ NODE_ENV: 'development', PORT: 'not-a-port', MONGODB_URI: 'mongodb://localhost:27017/db' })
     ).toThrow(/Invalid environment configuration/);
+    expect(() =>
+      validateEnv({ NODE_ENV: 'production', MONGODB_URI: 'mongodb://localhost:27017/db' })
+    ).toThrow(/JWT_SECRET/);
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'production',
+        MONGODB_URI: 'mongodb://localhost:27017/db',
+        JWT_SECRET: 'too-short',
+      })
+    ).toThrow(/JWT_SECRET/);
+    expect(
+      validateEnv({ NODE_ENV: 'test', MONGODB_URI: 'mongodb://localhost:27017/db' }).JWT_SECRET
+    ).toBeUndefined();
   });
 
   test('7. CORS configuration allows configured origin and blocks unknown origins', async () => {

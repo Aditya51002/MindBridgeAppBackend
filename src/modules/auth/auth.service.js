@@ -36,9 +36,7 @@ export function createEmailTransporter() {
 
 export async function sendPasswordResetEmail(email, rawToken, transporter = createEmailTransporter()) {
   if (!transporter) {
-    // shortcut: SMTP not configured; configure SMTP_* env vars for live email delivery
-    logger.info('Password reset requested without SMTP configured; skipping email dispatch');
-    return;
+    throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Password reset email delivery is not configured.');
   }
 
   await transporter.sendMail({
@@ -78,6 +76,10 @@ export async function loginUser({ email, password }) {
 }
 
 export async function requestPasswordReset({ email }, deps = {}) {
+  if (!deps.sendEmail && !env.SMTP_HOST) {
+    throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Password reset email delivery is not configured.');
+  }
+
   const user = await User.findOne({ email });
 
   if (user) {
@@ -96,11 +98,50 @@ export async function requestPasswordReset({ email }, deps = {}) {
     });
 
     const sendEmail = deps.sendEmail ?? sendPasswordResetEmail;
-    await sendEmail(user.email, rawToken);
+    try {
+      await sendEmail(user.email, rawToken);
+    } catch {
+      await PasswordResetToken.updateOne(
+        { tokenHash, usedAt: null },
+        { $set: { usedAt: new Date() } }
+      );
+      logger.error('Password reset email delivery failed');
+      throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Password reset email could not be delivered.');
+    }
   }
 
   return {
-    message: 'Password reset instructions sent to your email.',
+    message: 'If an account exists, password reset instructions will be sent to your email.',
     success: true,
   };
+}
+
+export async function confirmPasswordReset({ token, newPassword }) {
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  const now = new Date();
+  const resetToken = await PasswordResetToken.findOneAndUpdate(
+    { tokenHash, expiresAt: { $gt: now }, usedAt: null },
+    { $set: { usedAt: now } },
+    { new: true }
+  );
+
+  if (!resetToken) {
+    throw new AppError(400, 'BAD_REQUEST', 'Invalid or expired password reset token.');
+  }
+
+  const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+  const updateResult = await User.updateOne(
+    { _id: resetToken.userId },
+    { $set: { passwordHash } }
+  );
+  if (updateResult.matchedCount === 0) {
+    throw new AppError(400, 'BAD_REQUEST', 'Invalid or expired password reset token.');
+  }
+
+  await PasswordResetToken.updateMany(
+    { userId: resetToken.userId, usedAt: null },
+    { $set: { usedAt: now } }
+  );
+
+  return { message: 'Password has been reset successfully.', success: true };
 }

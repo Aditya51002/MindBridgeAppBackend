@@ -2,8 +2,13 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { validateBody } from '../../middleware/validate.middleware.js';
 import { formatErrorResponse } from '../../utils/AppError.js';
-import { login, register, resetPassword } from './auth.controller.js';
-import { loginSchema, registerSchema, resetPasswordSchema } from './auth.validation.js';
+import { confirmResetPassword, login, register, resetPassword } from './auth.controller.js';
+import {
+  confirmPasswordResetSchema,
+  loginSchema,
+  registerSchema,
+  resetPasswordSchema,
+} from './auth.validation.js';
 
 const router = Router();
 
@@ -22,5 +27,11 @@ const authRateLimiter = rateLimit({
 router.post('/register', authRateLimiter, validateBody(registerSchema), register);
 router.post('/login', authRateLimiter, validateBody(loginSchema), login);
 router.post('/reset-password', authRateLimiter, validateBody(resetPasswordSchema), resetPassword);
+router.post(
+  '/reset-password/confirm',
+  authRateLimiter,
+  validateBody(confirmPasswordResetSchema),
+  confirmResetPassword
+);
 
 export default router;
