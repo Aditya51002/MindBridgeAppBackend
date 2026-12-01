@@ -1,0 +1,44 @@
+import mongoose from 'mongoose';
+
+const timestamps = { timestamps: true };
+
+const subjectSchema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  name: { type: String, required: true, trim: true, maxlength: 200 },
+}, timestamps);
+
+const studyPlanSchema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  title: { type: String, required: true, maxlength: 300 },
+  summary: { type: String, maxlength: 2000 },
+  status: { type: String, enum: ['DRAFT', 'ACCEPTED', 'ACTIVE', 'COMPLETED', 'ARCHIVED', 'REJECTED'], default: 'DRAFT' },
+  sessions: [{ type: mongoose.Schema.Types.Mixed }],
+}, timestamps);
+
+const taskSchema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  subjectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Subject' },
+  title: { type: String, required: true, maxlength: 300 },
+  description: { type: String, maxlength: 2000 },
+  date: { type: String },
+  completed: { type: Boolean, default: false },
+}, timestamps);
+
+const sessionSchema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  subjectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Subject' },
+  title: { type: String, required: true, maxlength: 300 },
+  description: { type: String, maxlength: 2000 },
+  date: { type: String, required: true },
+  startTime: { type: String, required: true },
+  endTime: { type: String, required: true },
+  durationMinutes: { type: Number, required: true, min: 1 },
+  sessionType: { type: String, enum: ['FOCUS', 'SHORT_BREAK', 'LONG_BREAK'], required: true },
+  priority: { type: String, enum: ['LOW', 'MEDIUM', 'HIGH'], required: true },
+  status: { type: String, enum: ['SCHEDULED', 'COMPLETED', 'CANCELLED'], default: 'SCHEDULED' },
+}, timestamps);
+
+export const Subject = mongoose.models?.Subject || mongoose.model('Subject', subjectSchema);
+export const StudyPlan = mongoose.models?.StudyPlan || mongoose.model('StudyPlan', studyPlanSchema);
+export const StudyTask = mongoose.models?.StudyTask || mongoose.model('StudyTask', taskSchema);
+export const StudySession = mongoose.models?.StudySession || mongoose.model('StudySession', sessionSchema);

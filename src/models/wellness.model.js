@@ -1,0 +1,37 @@
+import mongoose from 'mongoose';
+
+const timestamps = { timestamps: true };
+
+const moodCheckInSchema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  localDate: { type: String, required: true },
+  mood: { type: String, enum: ['VERY_HAPPY', 'HAPPY', 'NEUTRAL', 'LOW', 'VERY_LOW'], required: true },
+  intensity: { type: Number, min: 1, max: 5, required: true },
+  note: { type: String, maxlength: 2000 },
+}, timestamps);
+moodCheckInSchema.index({ userId: 1, localDate: 1 }, { unique: true });
+
+const assessmentSchema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  totalScore: { type: Number, required: true, min: 0 },
+  resultCategory: { type: String, required: true },
+  assessmentVersion: { type: String, required: true },
+  completedAt: { type: Date, required: true },
+  answers: [{
+    questionId: { type: String, required: true },
+    selectedScore: { type: Number, required: true },
+    _id: false,
+  }],
+}, timestamps);
+
+const journalSchema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  date: { type: String, required: true },
+  prompt: { type: String, required: true, maxlength: 500 },
+  content: { type: String, required: true, maxlength: 10000 },
+  mood: { type: String, enum: ['VERY_HAPPY', 'HAPPY', 'NEUTRAL', 'LOW', 'VERY_LOW'] },
+}, timestamps);
+
+export const MoodCheckIn = mongoose.models?.MoodCheckIn || mongoose.model('MoodCheckIn', moodCheckInSchema);
+export const Assessment = mongoose.models?.Assessment || mongoose.model('Assessment', assessmentSchema);
+export const JournalEntry = mongoose.models?.JournalEntry || mongoose.model('JournalEntry', journalSchema);

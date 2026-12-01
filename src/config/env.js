@@ -14,6 +14,7 @@ const envSchema = z.object({
   EMAIL_FROM: z.string().trim().default('no-reply@calmweek.example.com'),
   GEMINI_API_KEY: z.string().trim().optional(),
   AI_MODEL: z.string().trim().default('gemini-2.5-flash'),
+  GOOGLE_PLACES_API_KEY: z.string().trim().optional(),
   FRONTEND_URL: z.string().trim().default('http://localhost:3000'),
 }).superRefine((config, ctx) => {
   if (config.NODE_ENV !== 'test' && !config.JWT_SECRET) {
