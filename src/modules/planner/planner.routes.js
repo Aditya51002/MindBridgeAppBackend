@@ -35,7 +35,7 @@ const sessionSchema = z.object({
 function crud(model, path, schema) {
   const router = Router();
   router.get(path, async (req, res, next) => {
-    try { res.json(await model.find({ userId: req.user.id }).sort({ createdAt: -1 })); }
+    try { res.json(await model.find({ userId: req.user.id, isDeleted: { $ne: true } }).sort({ createdAt: -1 })); }
     catch (err) { next(err); }
   });
   router.post(path, validateBody(schema), async (req, res, next) => {
@@ -51,7 +51,13 @@ function crud(model, path, schema) {
   });
   router.delete(`${path}/:id`, async (req, res, next) => {
     try {
-      const document = await model.findOneAndDelete({ _id: req.params.id, userId: req.user.id });
+      const document = model === StudyTask
+        ? await model.findOneAndUpdate(
+          { _id: req.params.id, userId: req.user.id, isDeleted: { $ne: true } },
+          { $set: { isDeleted: true, updatedAt: new Date() } },
+          { new: true, timestamps: false }
+        )
+        : await model.findOneAndDelete({ _id: req.params.id, userId: req.user.id });
       if (!document) throw new AppError(404, 'NOT_FOUND', 'Resource not found.');
       res.status(200).json({ success: true });
     } catch (err) { next(err); }

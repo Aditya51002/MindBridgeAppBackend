@@ -50,11 +50,19 @@ export async function sendPasswordResetEmail(email, rawToken, transporter = crea
 export async function registerUser({ fullName, email, password }) {
   const existing = await User.findOne({ email });
   if (existing) {
-    throw new AppError(400, 'BAD_REQUEST', 'An account with this email already exists.');
+    throw new AppError(409, 'CONFLICT', 'An account with this email already exists.');
   }
 
   const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-  const user = await User.create({ fullName, email, passwordHash });
+  let user;
+  try {
+    user = await User.create({ fullName, email, passwordHash });
+  } catch (err) {
+    if (err?.code === 11000) {
+      throw new AppError(409, 'CONFLICT', 'An account with this email already exists.');
+    }
+    throw err;
+  }
   const token = signAccessToken(user._id.toString());
 
   return { token, user: toPublicUser(user) };
@@ -63,7 +71,7 @@ export async function registerUser({ fullName, email, password }) {
 export async function loginUser({ email, password }) {
   const user = await User.findOne({ email }).select('+passwordHash');
   if (!user) {
-    throw new AppError(401, 'UNAUTHORIZED', 'Invalid email or password.');
+    throw new AppError(404, 'NOT_FOUND', 'Account not found.');
   }
 
   const isMatch = await bcrypt.compare(password, user.passwordHash);
@@ -111,7 +119,7 @@ export async function requestPasswordReset({ email }, deps = {}) {
   }
 
   return {
-    message: 'If an account exists, password reset instructions will be sent to your email.',
+    message: 'Password reset instructions sent.',
     success: true,
   };
 }

@@ -17,12 +17,23 @@ const studyPlanSchema = new mongoose.Schema({
 
 const taskSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-  subjectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Subject' },
+  syncId: { type: String },
+  isDeleted: { type: Boolean, default: false },
+  subjectId: { type: String },
   title: { type: String, required: true, maxlength: 300 },
   description: { type: String, maxlength: 2000 },
   date: { type: String },
+  scheduledDate: { type: String },
+  startTime: { type: String },
+  estimatedDurationMinutes: { type: Number, min: 1 },
+  priority: { type: String, enum: ['LOW', 'MEDIUM', 'HIGH'] },
+  status: { type: String, enum: ['PENDING', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] },
+  completedAt: { type: Date },
+  studyPlanId: { type: String },
+  source: { type: String, enum: ['MANUAL', 'AI_GENERATED'] },
   completed: { type: Boolean, default: false },
 }, timestamps);
+taskSchema.index({ userId: 1, syncId: 1 }, { unique: true, partialFilterExpression: { syncId: { $type: 'string' } } });
 
 const sessionSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },

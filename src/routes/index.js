@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import { getDatabaseStatus } from '../config/database.js';
 import { env } from '../config/env.js';
+import aiRouter from '../modules/ai/ai.routes.js';
 import authRouter from '../modules/auth/auth.routes.js';
 import moodRouter from '../modules/wellness/wellness.routes.js';
 import plannerRouter from '../modules/planner/planner.routes.js';
+import syncRouter from '../modules/sync/sync.routes.js';
 import supportResourcesRouter from '../modules/supportResources/supportResources.routes.js';
 
 const router = Router();
@@ -21,6 +23,8 @@ router.get('/health', (_req, res) => {
 });
 
 router.use('/auth', authRouter);
+router.use('/sync', syncRouter);
+router.use('/ai', aiRouter);
 router.use('/mood', moodRouter);
 router.use('/assessments', moodRouter.assessmentRouter);
 router.use('/journal', moodRouter.journalRouter);

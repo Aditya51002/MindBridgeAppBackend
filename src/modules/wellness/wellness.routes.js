@@ -26,7 +26,7 @@ const journalSchema = z.object({
 });
 
 async function owned(model, req) {
-  const document = await model.findOne({ _id: req.params.id, userId: req.user.id });
+  const document = await model.findOne({ _id: req.params.id, userId: req.user.id, isDeleted: { $ne: true } });
   if (!document) throw new AppError(404, 'NOT_FOUND', 'Resource not found.');
   return document;
 }
@@ -34,7 +34,7 @@ async function owned(model, req) {
 const moodRouter = Router();
 moodRouter.use(authMiddleware);
 moodRouter.get('/check-ins', async (req, res, next) => {
-  try { res.json(await MoodCheckIn.find({ userId: req.user.id }).sort({ localDate: -1 })); }
+  try { res.json(await MoodCheckIn.find({ userId: req.user.id, isDeleted: { $ne: true } }).sort({ localDate: -1 })); }
   catch (err) { next(err); }
 });
 moodRouter.post('/check-ins', validateBody(moodSchema), async (req, res, next) => {
@@ -57,7 +57,7 @@ assessmentRouter.post('/', validateBody(assessmentSchema), async (req, res, next
 export const journalRouter = Router();
 journalRouter.use(authMiddleware);
 journalRouter.get('/entries', async (req, res, next) => {
-  try { res.json(await JournalEntry.find({ userId: req.user.id }).sort({ date: -1 })); }
+  try { res.json(await JournalEntry.find({ userId: req.user.id, isDeleted: { $ne: true } }).sort({ date: -1 })); }
   catch (err) { next(err); }
 });
 journalRouter.post('/entries', validateBody(journalSchema), async (req, res, next) => {
@@ -75,7 +75,11 @@ journalRouter.patch('/entries/:id', validateBody(journalSchema.partial()), async
 journalRouter.delete('/entries/:id', async (req, res, next) => {
   try {
     await owned(JournalEntry, req);
-    await JournalEntry.deleteOne({ _id: req.params.id, userId: req.user.id });
+    await JournalEntry.updateOne(
+      { _id: req.params.id, userId: req.user.id },
+      { $set: { isDeleted: true, updatedAt: new Date() } },
+      { timestamps: false }
+    );
     res.status(200).json({ success: true });
   } catch (err) { next(err); }
 });

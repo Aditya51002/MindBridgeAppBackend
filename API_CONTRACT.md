@@ -11,7 +11,7 @@ This document is the single source of truth for REST API endpoints, request/resp
 
 | Status | Meaning |
 | --- | --- |
-| **IMPLEMENTED (Backend)** | Route and controller exist in `backend/src/`. |
+| **IMPLEMENTED (Backend)** | Route and controller exist in `src/`. |
 | **ANDROID CONTRACT** | Defined in Android Retrofit (`AIApiService.kt`) + DTOs; currently falls back to local mocks when backend is unavailable. |
 | **LOCAL ONLY / PLANNED** | Currently implemented only locally (Room / DataStore); backend contract defined for future sync. |
 
@@ -24,12 +24,14 @@ This document is the single source of truth for REST API endpoints, request/resp
 | Auth | `POST /api/v1/auth/register` | **IMPLEMENTED (Backend)** | `backend/src/modules/auth/` |
 | Auth | `POST /api/v1/auth/login` | **IMPLEMENTED (Backend)** | `backend/src/modules/auth/` |
 | Auth | `POST /api/v1/auth/reset-password` | **IMPLEMENTED (Backend)** | `backend/src/modules/auth/` |
-| AI Chat | `POST /api/v1/ai/conversations` | ANDROID CONTRACT | `AIApiService.kt` |
-| AI Chat | `GET /api/v1/ai/conversations` | ANDROID CONTRACT | `AIApiService.kt` |
-| AI Chat | `GET /api/v1/ai/conversations/{conversationId}/messages` | ANDROID CONTRACT | `AIApiService.kt` |
-| AI Chat | `POST /api/v1/ai/conversations/{conversationId}/messages` | ANDROID CONTRACT | `AIApiService.kt` |
-| AI Chat | `DELETE /api/v1/ai/conversations/{conversationId}` | ANDROID CONTRACT | `AIApiService.kt` |
-| Study Planner AI | `POST /api/v1/ai/study-plans/generate` | ANDROID CONTRACT | `AIApiService.kt` |
+| AI Chat | `POST /api/v1/ai/conversations` | **IMPLEMENTED (Backend)** | `src/modules/ai/` |
+| AI Chat | `GET /api/v1/ai/conversations` | **IMPLEMENTED (Backend)** | `src/modules/ai/` |
+| AI Chat | `GET /api/v1/ai/conversations/{conversationId}/messages` | **IMPLEMENTED (Backend)** | `src/modules/ai/` |
+| AI Chat | `POST /api/v1/ai/conversations/{conversationId}/messages` | **IMPLEMENTED (Backend)** | `src/modules/ai/` |
+| AI Chat | `DELETE /api/v1/ai/conversations/{conversationId}` | **IMPLEMENTED (Backend)** | `src/modules/ai/` |
+| Study Planner AI | `POST /api/v1/ai/study-plans/generate` | **IMPLEMENTED (Backend)** | `src/modules/ai/` |
+| Offline Sync | `POST /api/v1/sync/push` | **IMPLEMENTED (Backend)** | `src/modules/sync/` |
+| Offline Sync | `GET /api/v1/sync/pull` | **IMPLEMENTED (Backend)** | `src/modules/sync/` |
 | Support Resources | `POST /api/v1/support-resources/nearby` | **IMPLEMENTED (Backend)** | `backend/src/supportResources/SupportResourceController.js` |
 | Exam Stress Check-in | `GET / POST /api/v1/mood/check-ins` | **IMPLEMENTED (Backend)** | `backend/src/modules/wellness/` |
 | Stress Assessment | `GET / POST /api/v1/assessments` | **IMPLEMENTED (Backend)** | `backend/src/modules/wellness/` |
@@ -59,9 +61,7 @@ Authorization: Bearer <JWT_ACCESS_TOKEN>
 
 ---
 
-## 1. Authentication Endpoints (`LOCAL ONLY / PLANNED`)
-
-> Currently handled locally in `AuthLocalDataSource.kt` (DataStore). No backend routes or Android Retrofit client exist yet.
+## 1. Authentication Endpoints (`IMPLEMENTED (Backend)`)
 
 ### 1.1 User Registration
 - **Endpoint:** `POST /api/v1/auth/register`
@@ -89,6 +89,9 @@ Authorization: Bearer <JWT_ACCESS_TOKEN>
 }
 ```
 
+- `400 Bad Request`: Invalid input.
+- `409 Conflict`: Email is already registered.
+
 ### 1.2 User Login
 - **Endpoint:** `POST /api/v1/auth/login`
 - **Authentication:** None
@@ -114,6 +117,9 @@ Authorization: Bearer <JWT_ACCESS_TOKEN>
 }
 ```
 
+- `401 Unauthorized`: Password is incorrect.
+- `404 Not Found`: Account does not exist.
+
 ### 1.3 Request Password Reset
 - **Endpoint:** `POST /api/v1/auth/reset-password`
 - **Authentication:** None
@@ -128,16 +134,17 @@ Authorization: Bearer <JWT_ACCESS_TOKEN>
 **Response (`200 OK`)**
 ```json
 {
-  "message": "Password reset instructions sent to your email.",
+  "message": "Password reset instructions sent.",
   "success": true
 }
 ```
+SMTP must be configured for delivery; delivery failures return `503 Service Unavailable`.
 
 ---
 
-## 2. AI Wellness Assistant Endpoints (`ANDROID CONTRACT`)
+## 2. AI Wellness Assistant Endpoints (`IMPLEMENTED (Backend)`)
 
-> Defined in `feature/chatbot/data/remote/AIApiService.kt` and `ChatDtos.kt`. Backend implementation is **pending**; Android currently falls back to `MockAIGateway.kt` when requests fail.
+> All routes require a Bearer token. Message generation requires the server-side `GEMINI_API_KEY` setting.
 
 ### 2.1 Create Conversation
 - **Endpoint:** `POST /api/v1/ai/conversations`
@@ -247,9 +254,9 @@ Empty body or `{ "success": true }`.
 
 ---
 
-## 3. AI-Assisted Study Planning Endpoints (`ANDROID CONTRACT`)
+## 3. AI-Assisted Study Planning Endpoints (`IMPLEMENTED (Backend)`)
 
-> Defined in `feature/chatbot/data/remote/AIApiService.kt` and `StudyPlanDtos.kt`. Backend implementation is **pending**; Android currently falls back to `MockStudyPlanGenerator.kt`.
+> Requires a Bearer token and the server-side `GEMINI_API_KEY` setting.
 
 ### 3.1 Generate Structured Study Plan
 - **Endpoint:** `POST /api/v1/ai/study-plans/generate`
@@ -353,9 +360,9 @@ Empty body or `{ "success": true }`.
 
 ---
 
-## 5. Planned Study Planner & Exam Stress Sync Endpoints (`LOCAL ONLY / PLANNED`)
+## 5. Study Planner & Exam Stress Endpoints (`IMPLEMENTED (Backend)`)
 
-> Currently stored locally in Room (`subjects`, `study_plans`, `study_tasks`, `study_sessions`, `mood_entries`, `assessment_records`) or session UI state (`ExamJournalScreen`). Add these endpoints when backend sync is prioritized:
+> All endpoints below require a Bearer token and derive ownership from the verified JWT.
 >
 > ### 5.1 Study Planner Sync
 > - `GET / POST / DELETE /api/v1/planner/subjects`
@@ -371,7 +378,7 @@ Empty body or `{ "success": true }`.
 > - `GET / POST /api/v1/assessments`
 > - Fields: `id`, `totalScore`, `resultCategory`, `assessmentVersion`, `completedAt`, `answers[]` (`questionId`, `selectedScore`).
 >
-> ### 5.4 Exam Stress Journal (`ExamJournalEntryUi` — Currently UI-Only)
+> ### 5.4 Exam Stress Journal (`ExamJournalEntryUi`)
 > - `GET / POST / PATCH / DELETE /api/v1/journal/entries`
 > - Fields: `id`, `date` (`YYYY-MM-DD`), `prompt`, `content`, `mood` (optional `MoodType`).
 >
@@ -379,7 +386,23 @@ Empty body or `{ "success": true }`.
 
 ---
 
-## 6. Standard Error Response Specification
+## 6. Offline-First Sync Endpoints (`IMPLEMENTED (Backend)`)
+
+> Both endpoints require a Bearer token. Records are scoped to the authenticated user. Sync records are identified by `(userId, entityId)`, older updates are ignored, and deletes are retained as tombstones.
+
+### 6.1 Push Outbox Changes
+- **Endpoint:** `POST /api/v1/sync/push`
+- Request: `{ "items": [{ "outboxId", "entityType", "entityId", "operation", "payloadJson", "clientUpdatedAt" }] }`
+- `entityType`: `MOOD` | `JOURNAL` | `STUDY_TASK`; `operation`: `CREATE` | `UPDATE` | `DELETE`.
+- Items are processed independently; response: `{ "syncedIds": [], "failed": [], "serverTimestamp": 1700000000000 }`.
+
+### 6.2 Pull Delta Changes
+- **Endpoint:** `GET /api/v1/sync/pull?since=<epochMillis>`
+- Returns `serverTimestamp`, `moods`, `journals`, and `studyTasks`, including tombstones updated after `since`.
+
+---
+
+## 7. Standard Error Response Specification
 
 For new endpoints, return appropriate HTTP status codes and adhere to:
 
@@ -402,7 +425,9 @@ For new endpoints, return appropriate HTTP status codes and adhere to:
 
 ---
 
-## 7. Changelog
+## 8. Changelog
+
+- **2026-12-02:** Implemented authenticated offline sync and AI companion/study-plan generation routes; documented backend auth behavior.
 
 - **2026-12-01 (2):** Updated Base URL to `https://mindbridgeappbackend.onrender.com/`; added Exam Stress Check-in, Stress Assessment, and Exam Stress Journal (`ExamJournalEntryUi`) contracts and noted client-only Calm Corner.
 - **2026-12-01:** Unified `API_CONTRACT.md` with implementation status tags (`IMPLEMENTED (Backend)`, `ANDROID CONTRACT`, `LOCAL ONLY / PLANNED`), added `POST /api/v1/support-resources/nearby` from `backend/src/supportResources/`, verified AI/Study Plan DTOs against `AIApiService.kt`, `ChatDtos.kt`, and `StudyPlanDtos.kt`, and added planned planner sync section.
