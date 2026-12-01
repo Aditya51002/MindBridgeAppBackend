@@ -44,20 +44,6 @@ async function start() {
     process.exit(1);
   }
 }
-app.get("/", (req, res) => {
-  res.status(200).json({
-    status: "success",
-    message: "MindBridge Backend is running",
-    version: "1.0.0"
-  });
-});
-
-app.get("/health", (req, res) => {
-  res.status(200).json({
-    status: "healthy",
-    timestamp: new Date().toISOString()
-  });
-});
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
