@@ -11,8 +11,9 @@ This document is the single source of truth for REST API endpoints, request/resp
 
 | Status | Meaning |
 | --- | --- |
-| **IMPLEMENTED (Backend)** | Route and controller exist in `backend/src/`. |
-| **ANDROID CONTRACT** | Defined in Android Retrofit (`AIApiService.kt`) + DTOs; currently falls back to local mocks when backend is unavailable. |
+| **IMPLEMENTED (Backend)** | Route and controller exist under the backend repository's `src/`. |
+| **ANDROID CONTRACT** | Defined in Android Retrofit service/DTOs; this does not imply backend implementation or completed end-to-end integration. |
+| **ANDROID INTEGRATION PENDING** | Backend endpoint is implemented, but Android authentication is not yet connected to it. |
 | **LOCAL ONLY / PLANNED** | Currently implemented only locally (Room / DataStore); backend contract defined for future sync. |
 
 ---
@@ -21,9 +22,10 @@ This document is the single source of truth for REST API endpoints, request/resp
 
 | Area | Method & Path | Status | Source of Truth |
 | --- | --- | --- | --- |
-| Auth | `POST /api/v1/auth/register` | LOCAL ONLY / PLANNED | `AuthLocalDataSource.kt` |
-| Auth | `POST /api/v1/auth/login` | LOCAL ONLY / PLANNED | `AuthLocalDataSource.kt` |
-| Auth | `POST /api/v1/auth/reset-password` | LOCAL ONLY / PLANNED | `AuthLocalDataSource.kt` |
+| Auth | `POST /api/v1/auth/register` | IMPLEMENTED (Backend); ANDROID INTEGRATION PENDING | `src/modules/auth/auth.routes.js` |
+| Auth | `POST /api/v1/auth/login` | IMPLEMENTED (Backend); ANDROID INTEGRATION PENDING | `src/modules/auth/auth.routes.js` |
+| Auth | `POST /api/v1/auth/reset-password` | IMPLEMENTED (Backend); ANDROID INTEGRATION PENDING | `src/modules/auth/auth.routes.js` |
+| Auth | `POST /api/v1/auth/reset-password/confirm` | IMPLEMENTED (Backend); ANDROID INTEGRATION PENDING | `src/modules/auth/auth.routes.js` |
 | AI Chat | `POST /api/v1/ai/conversations` | ANDROID CONTRACT | `AIApiService.kt` |
 | AI Chat | `GET /api/v1/ai/conversations` | ANDROID CONTRACT | `AIApiService.kt` |
 | AI Chat | `GET /api/v1/ai/conversations/{conversationId}/messages` | ANDROID CONTRACT | `AIApiService.kt` |
@@ -55,9 +57,9 @@ Authorization: Bearer <JWT_ACCESS_TOKEN>
 
 ---
 
-## 1. Authentication Endpoints (`LOCAL ONLY / PLANNED`)
+## 1. Authentication Endpoints (`IMPLEMENTED (Backend)`)
 
-> Currently handled locally in `AuthLocalDataSource.kt` (DataStore). No backend routes or Android Retrofit client exist yet.
+> Backend routes are implemented. Android integration remains pending; Android authentication is still handled locally.
 
 ### 1.1 User Registration
 - **Endpoint:** `POST /api/v1/auth/register`
@@ -124,10 +126,35 @@ Authorization: Bearer <JWT_ACCESS_TOKEN>
 **Response (`200 OK`)**
 ```json
 {
-  "message": "Password reset instructions sent to your email.",
+  "message": "If an account exists, password reset instructions will be sent to your email.",
   "success": true
 }
 ```
+Unknown email addresses receive the same response. SMTP must be configured for reset requests; unavailable delivery returns a standardized `503 Service Unavailable` response.
+
+### 1.4 Confirm Password Reset
+- **Endpoint:** `POST /api/v1/auth/reset-password/confirm`
+- **Authentication:** None
+
+**Request**
+```json
+{
+  "token": "raw-reset-token",
+  "newPassword": "NewSecurePassword123!"
+}
+```
+
+`newPassword` must be 8–128 characters and contain uppercase, lowercase, and numeric characters, matching registration rules. Reset tokens expire after 30 minutes and can be used once.
+
+**Response (`200 OK`)**
+```json
+{
+  "message": "Password has been reset successfully.",
+  "success": true
+}
+```
+
+Invalid, expired, and previously used tokens return a standardized `400 BAD_REQUEST` response.
 
 ---
 
@@ -384,4 +411,5 @@ For new endpoints, return appropriate HTTP status codes and adhere to:
 
 ## 7. Changelog
 
+- **2026-12-01:** Implemented backend registration, login, reset request, and reset confirmation status; documented reset confirmation contract and separated Android integration status.
 - **2026-12-01:** Unified `API_CONTRACT.md` with implementation status tags (`IMPLEMENTED (Backend)`, `ANDROID CONTRACT`, `LOCAL ONLY / PLANNED`), added `POST /api/v1/support-resources/nearby` from `backend/src/supportResources/`, verified AI/Study Plan DTOs against `AIApiService.kt`, `ChatDtos.kt`, and `StudyPlanDtos.kt`, and added planned planner sync section.

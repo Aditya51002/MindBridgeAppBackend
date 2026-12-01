@@ -9,15 +9,19 @@ process.env.MONGODB_URI = 'mongodb://localhost:27017/calmweek_test';
 process.env.JWT_SECRET = 'test-jwt-secret-key-at-least-32-chars';
 process.env.JWT_EXPIRES_IN = '7d';
 process.env.FRONTEND_URL = 'http://localhost:3000';
+process.env.SMTP_HOST = 'smtp.test';
 
 const mockUserModel = {
   findOne: jest.fn(),
   create: jest.fn(),
+  updateOne: jest.fn(),
 };
 
 const mockResetTokenModel = {
   updateMany: jest.fn(),
+  updateOne: jest.fn(),
   create: jest.fn(),
+  findOneAndUpdate: jest.fn(),
   schema: {
     indexes: jest.fn(() => [[{ expiresAt: 1 }, { expireAfterSeconds: 0 }]]),
   },
@@ -44,6 +48,10 @@ const mockMongoose = {
 };
 mockMongoose.Schema.Types = { ObjectId: 'ObjectId' };
 
+const mockSendMail = jest.fn().mockResolvedValue({});
+jest.unstable_mockModule('nodemailer', () => ({
+  default: { createTransport: jest.fn(() => ({ sendMail: mockSendMail })) },
+}));
 jest.unstable_mockModule('mongoose', () => ({ default: mockMongoose }));
 
 const bcrypt = (await import('bcrypt')).default;
@@ -51,6 +59,10 @@ const { createApp } = await import('../src/app.js');
 const { authMiddleware } = await import('../src/middleware/auth.middleware.js');
 const { errorMiddleware } = await import('../src/middleware/error.middleware.js');
 const { requestPasswordReset } = await import('../src/modules/auth/auth.service.js');
+
+let authRequestId = 1;
+const postAuth = (app, path) =>
+  request(app).post(path).set('X-Forwarded-For', `192.0.2.${authRequestId++}`);
 
 describe('Phase 2 Authentication & Security', () => {
   let app;
@@ -71,7 +83,7 @@ describe('Phase 2 Authentication & Security', () => {
         createdAt: new Date('2026-11-23T12:00:00Z'),
       }));
 
-      const res = await request(app).post('/api/v1/auth/register').send({
+      const res = await postAuth(app, '/api/v1/auth/register').send({
         fullName: 'Alex Smith',
         email: 'Alex.Smith@University.EDU',
         password: 'SecurePassword123!',
@@ -94,7 +106,7 @@ describe('Phase 2 Authentication & Security', () => {
     });
 
     test('rejects missing fullName with 400', async () => {
-      const res = await request(app).post('/api/v1/auth/register').send({
+      const res = await postAuth(app, '/api/v1/auth/register').send({
         email: 'alex@university.edu',
         password: 'SecurePassword123!',
       });
@@ -103,7 +115,7 @@ describe('Phase 2 Authentication & Security', () => {
     });
 
     test('rejects invalid email with 400', async () => {
-      const res = await request(app).post('/api/v1/auth/register').send({
+      const res = await postAuth(app, '/api/v1/auth/register').send({
         fullName: 'Alex Smith',
         email: 'not-an-email',
         password: 'SecurePassword123!',
@@ -113,7 +125,7 @@ describe('Phase 2 Authentication & Security', () => {
     });
 
     test('rejects weak password with 400', async () => {
-      const res = await request(app).post('/api/v1/auth/register').send({
+      const res = await postAuth(app, '/api/v1/auth/register').send({
         fullName: 'Alex Smith',
         email: 'alex@university.edu',
         password: 'weak',
@@ -124,7 +136,7 @@ describe('Phase 2 Authentication & Security', () => {
 
     test('rejects duplicate email with 400', async () => {
       mockUserModel.findOne.mockResolvedValueOnce({ _id: 'existing' });
-      const res = await request(app).post('/api/v1/auth/register').send({
+      const res = await postAuth(app, '/api/v1/auth/register').send({
         fullName: 'Alex Smith',
         email: 'alex@university.edu',
         password: 'SecurePassword123!',
@@ -135,7 +147,7 @@ describe('Phase 2 Authentication & Security', () => {
 
     test('handles database failure with 500', async () => {
       mockUserModel.findOne.mockRejectedValueOnce(new Error('DB connection lost'));
-      const res = await request(app).post('/api/v1/auth/register').send({
+      const res = await postAuth(app, '/api/v1/auth/register').send({
         fullName: 'Alex Smith',
         email: 'alex@university.edu',
         password: 'SecurePassword123!',
@@ -158,7 +170,7 @@ describe('Phase 2 Authentication & Security', () => {
         }),
       });
 
-      const res = await request(app).post('/api/v1/auth/login').send({
+      const res = await postAuth(app, '/api/v1/auth/login').send({
         email: 'ALEX@university.edu',
         password: 'SecurePassword123!',
       });
@@ -178,7 +190,7 @@ describe('Phase 2 Authentication & Security', () => {
         }),
       });
 
-      const badPass = await request(app).post('/api/v1/auth/login').send({
+      const badPass = await postAuth(app, '/api/v1/auth/login').send({
         email: 'alex@university.edu',
         password: 'WrongPassword123!',
       });
@@ -187,7 +199,7 @@ describe('Phase 2 Authentication & Security', () => {
         select: jest.fn().mockResolvedValueOnce(null),
       });
 
-      const noUser = await request(app).post('/api/v1/auth/login').send({
+      const noUser = await postAuth(app, '/api/v1/auth/login').send({
         email: 'nobody@university.edu',
         password: 'SecurePassword123!',
       });
@@ -198,11 +210,10 @@ describe('Phase 2 Authentication & Security', () => {
     });
 
     test('rejects missing credentials and malformed JSON with 400', async () => {
-      const missing = await request(app).post('/api/v1/auth/login').send({ email: 'alex@university.edu' });
+      const missing = await postAuth(app, '/api/v1/auth/login').send({ email: 'alex@university.edu' });
       expect(missing.status).toBe(400);
 
-      const malformed = await request(app)
-        .post('/api/v1/auth/login')
+      const malformed = await postAuth(app, '/api/v1/auth/login')
         .set('Content-Type', 'application/json')
         .send('{bad-json');
       expect(malformed.status).toBe(400);
@@ -244,11 +255,11 @@ describe('Phase 2 Authentication & Security', () => {
       mockResetTokenModel.updateMany.mockResolvedValueOnce({ modifiedCount: 1 });
       mockResetTokenModel.create.mockResolvedValueOnce({});
 
-      const res = await request(app).post('/api/v1/auth/reset-password').send({ email: 'alex@university.edu' });
+      const res = await postAuth(app, '/api/v1/auth/reset-password').send({ email: 'alex@university.edu' });
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual({
-        message: 'Password reset instructions sent to your email.',
+        message: 'If an account exists, password reset instructions will be sent to your email.',
         success: true,
       });
       expect(mockResetTokenModel.updateMany).toHaveBeenCalledWith(
@@ -263,15 +274,30 @@ describe('Phase 2 Authentication & Security', () => {
     test('returns 200 without creating token for unknown email', async () => {
       mockUserModel.findOne.mockResolvedValueOnce(null);
 
-      const res = await request(app).post('/api/v1/auth/reset-password').send({ email: 'unknown@university.edu' });
+      const res = await postAuth(app, '/api/v1/auth/reset-password').send({ email: 'unknown@university.edu' });
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(mockResetTokenModel.create).not.toHaveBeenCalled();
     });
 
+    test('returns the same response for known and unknown addresses', async () => {
+      mockUserModel.findOne.mockResolvedValueOnce(null);
+      const unknown = await postAuth(app, '/api/v1/auth/reset-password')
+        .send({ email: 'unknown@university.edu' });
+
+      mockUserModel.findOne.mockResolvedValueOnce({ _id: 'usr_1', email: 'alex@university.edu' });
+      mockResetTokenModel.updateMany.mockResolvedValueOnce({});
+      mockResetTokenModel.create.mockResolvedValueOnce({});
+      const known = await postAuth(app, '/api/v1/auth/reset-password')
+        .send({ email: 'alex@university.edu' });
+
+      expect(known.status).toBe(unknown.status);
+      expect(known.body).toEqual(unknown.body);
+    });
+
     test('rejects invalid email with 400', async () => {
-      const res = await request(app).post('/api/v1/auth/reset-password').send({ email: 'invalid' });
+      const res = await postAuth(app, '/api/v1/auth/reset-password').send({ email: 'invalid' });
       expect(res.status).toBe(400);
     });
 
@@ -279,11 +305,116 @@ describe('Phase 2 Authentication & Security', () => {
       mockUserModel.findOne.mockResolvedValueOnce({ _id: 'usr_1', email: 'alex@university.edu' });
       mockResetTokenModel.updateMany.mockResolvedValueOnce({});
       mockResetTokenModel.create.mockResolvedValueOnce({});
+      mockResetTokenModel.updateOne.mockResolvedValueOnce({});
 
       const failingSend = jest.fn().mockRejectedValueOnce(new Error('SMTP connection failed'));
-      await expect(
-        requestPasswordReset({ email: 'alex@university.edu' }, { sendEmail: failingSend })
-      ).rejects.toThrow('SMTP connection failed');
+      await expect(requestPasswordReset({ email: 'alex@university.edu' }, { sendEmail: failingSend }))
+        .rejects.toMatchObject({ status: 503, code: 'SERVICE_UNAVAILABLE' });
+      expect(mockResetTokenModel.updateOne).toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /api/v1/auth/reset-password/confirm', () => {
+    test('atomically consumes token, hashes new password, and rejects old password', async () => {
+      const rawToken = 'a'.repeat(64);
+      const savedUser = {
+        _id: 'usr_1',
+        fullName: 'Alex Smith',
+        email: 'alex@university.edu',
+        passwordHash: await bcrypt.hash('OldPassword123!', 10),
+        createdAt: new Date('2026-11-23T12:00:00Z'),
+      };
+
+      mockResetTokenModel.findOneAndUpdate.mockResolvedValueOnce({ userId: 'usr_1' });
+      mockUserModel.updateOne.mockImplementationOnce(async (_filter, update) => {
+        savedUser.passwordHash = update.$set.passwordHash;
+        return { matchedCount: 1 };
+      });
+      mockResetTokenModel.updateMany.mockResolvedValueOnce({});
+      mockUserModel.findOne.mockReturnValue({
+        select: jest.fn().mockResolvedValue(savedUser),
+      });
+
+      const res = await postAuth(app, '/api/v1/auth/reset-password/confirm').send({
+        token: rawToken,
+        newPassword: 'NewSecurePassword123!',
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ message: 'Password has been reset successfully.', success: true });
+      const expectedHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+      expect(mockResetTokenModel.findOneAndUpdate).toHaveBeenCalledWith(
+        {
+          tokenHash: expectedHash,
+          expiresAt: { $gt: expect.any(Date) },
+          usedAt: null,
+        },
+        { $set: { usedAt: expect.any(Date) } },
+        { new: true }
+      );
+      expect(mockResetTokenModel.updateMany).toHaveBeenCalledWith(
+        { userId: 'usr_1', usedAt: null },
+        { $set: { usedAt: expect.any(Date) } }
+      );
+      expect(await bcrypt.compare('NewSecurePassword123!', savedUser.passwordHash)).toBe(true);
+
+      const oldPassword = await postAuth(app, '/api/v1/auth/login').send({
+        email: 'alex@university.edu',
+        password: 'OldPassword123!',
+      });
+      const newPassword = await postAuth(app, '/api/v1/auth/login').send({
+        email: 'alex@university.edu',
+        password: 'NewSecurePassword123!',
+      });
+      expect(oldPassword.status).toBe(401);
+      expect(newPassword.status).toBe(200);
+    });
+
+    test('only one concurrent confirmation consumes a token', async () => {
+      mockResetTokenModel.findOneAndUpdate
+        .mockResolvedValueOnce({ userId: 'usr_1' })
+        .mockResolvedValueOnce(null);
+      mockUserModel.updateOne.mockResolvedValueOnce({ matchedCount: 1 });
+      mockResetTokenModel.updateMany.mockResolvedValueOnce({});
+
+      const confirm = () =>
+        postAuth(app, '/api/v1/auth/reset-password/confirm').send({
+          token: 'a'.repeat(64),
+          newPassword: 'NewSecurePassword123!',
+        });
+      const responses = await Promise.all([confirm(), confirm()]);
+
+      expect(responses.map(({ status }) => status).sort()).toEqual([200, 400]);
+      expect(mockResetTokenModel.findOneAndUpdate).toHaveBeenCalledTimes(2);
+      expect(mockUserModel.updateOne).toHaveBeenCalledTimes(1);
+    });
+
+    test.each(['expired', 'reused', 'invalid'])('rejects %s reset tokens', async () => {
+      mockResetTokenModel.findOneAndUpdate.mockResolvedValueOnce(null);
+
+      const res = await postAuth(app, '/api/v1/auth/reset-password/confirm').send({
+        token: 'not-a-valid-reset-token',
+        newPassword: 'NewSecurePassword123!',
+      });
+
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({
+        status: 400,
+        code: 'BAD_REQUEST',
+        message: 'Invalid or expired password reset token.',
+      });
+      expect(mockUserModel.updateOne).not.toHaveBeenCalled();
+    });
+
+    test('validates new password using registration requirements', async () => {
+      const res = await postAuth(app, '/api/v1/auth/reset-password/confirm').send({
+        token: 'a'.repeat(64),
+        newPassword: 'weak',
+      });
+
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('BAD_REQUEST');
+      expect(mockResetTokenModel.findOneAndUpdate).not.toHaveBeenCalled();
     });
   });
 });
