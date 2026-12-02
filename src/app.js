@@ -1,3 +1,4 @@
+import compression from 'compression';
 import cors from 'cors';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
@@ -7,6 +8,7 @@ import { errorMiddleware } from './middleware/error.middleware.js';
 import { notFoundMiddleware } from './middleware/not-found.middleware.js';
 import { requestLogger } from './middleware/request-logger.middleware.js';
 import apiRouter from './routes/index.js';
+import internalRouter from './modules/internal/internal.routes.js';
 import { formatErrorResponse } from './utils/AppError.js';
 
 export function createApp() {
@@ -26,6 +28,16 @@ export function createApp() {
       credentials: true,
     })
   );
+  app.use(
+    compression({
+      filter: (req, res) => {
+        if (req.headers['accept'] === 'text/event-stream' || res.getHeader('Content-Type') === 'text/event-stream') {
+          return false;
+        }
+        return compression.filter(req, res);
+      },
+    })
+  );
   app.use(express.json({ limit: '100kb' }));
   app.use(express.urlencoded({ extended: true, limit: '100kb' }));
   app.use(requestLogger);
@@ -41,11 +53,16 @@ export function createApp() {
     res.status(200).json({ status: 'healthy', timestamp: new Date().toISOString() });
   });
 
+  app.use('/api/v1/internal', internalRouter);
+
   app.use(
     '/api',
     rateLimit({
-      windowMs: 15 * 60 * 1000,
-      max: 100,
+      windowMs: env.RATE_LIMIT_WINDOW_MS,
+      max: env.RATE_LIMIT_DEFAULT_MAX,
+      keyGenerator: (req) => req.user?.id ?? req.ip,
+      validate: false,
+      skip: () => env.NODE_ENV === 'test',
       standardHeaders: true,
       legacyHeaders: false,
       handler: (_req, res) => {

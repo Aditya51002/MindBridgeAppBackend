@@ -5,6 +5,7 @@ import { authMiddleware } from '../../middleware/auth.middleware.js';
 import { validateBody } from '../../middleware/validate.middleware.js';
 import { LearningProfile, LearningProfileSnapshot } from '../../models/learning-profile.model.js';
 import { AppError } from '../../utils/AppError.js';
+import { invalidateUserContext } from '../ai/ai.context.service.js';
 import {
   ASSESSMENT_VERSION,
   assessmentQuestions,
@@ -116,6 +117,7 @@ async function saveCompletedProfile(req, res, source) {
     },
     { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
   ).lean();
+  invalidateUserContext(req.user.id);
   return res.json(publicProfile(profile));
 }
 
@@ -210,6 +212,7 @@ learningProfileRouter.delete('/', async (req, res, next) => {
       LearningProfile.deleteOne({ userId: req.user.id }),
       LearningProfileSnapshot.deleteMany({ userId: req.user.id }),
     ]);
+    invalidateUserContext(req.user.id);
     res.json({ success: true });
   } catch (error) { next(error); }
 });

@@ -36,6 +36,9 @@ export async function connectDatabase(uri = env.MONGODB_URI) {
   registerLifecycleListeners();
   await mongoose.connect(uri, {
     serverSelectionTimeoutMS: 5000,
+    maxPoolSize: env.MONGO_MAX_POOL,
+    minPoolSize: env.MONGO_MIN_POOL,
+    socketTimeoutMS: env.REQUEST_TIMEOUT_MS,
   });
 
   return mongoose.connection;

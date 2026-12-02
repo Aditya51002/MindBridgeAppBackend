@@ -4,19 +4,24 @@ import { authMiddleware } from '../../middleware/auth.middleware.js';
 import { validateBody } from '../../middleware/validate.middleware.js';
 import { AppError } from '../../utils/AppError.js';
 import { StudyPlan, StudySession, StudyTask, Subject } from '../../models/planner.model.js';
+import { invalidateUserContext } from '../ai/ai.context.service.js';
+import { env } from '../../config/env.js';
+
+import { generatedSessionSchema } from './planner.schemas.js';
 
 const subjectSchema = z.object({ name: z.string().trim().min(1).max(200) });
 const planSchema = z.object({
   title: z.string().trim().min(1).max(300),
   summary: z.string().max(2000).optional(),
   status: z.enum(['DRAFT', 'ACCEPTED', 'ACTIVE', 'COMPLETED', 'ARCHIVED', 'REJECTED']).optional(),
-  sessions: z.array(z.record(z.string(), z.unknown())).optional(),
+  sessions: z.array(generatedSessionSchema).optional(),
 });
 const taskSchema = z.object({
   subjectId: z.string().optional(),
   title: z.string().trim().min(1).max(300),
   description: z.string().max(2000).optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  scheduledDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   completed: z.boolean().optional(),
 });
 const sessionSchema = z.object({
@@ -41,6 +46,16 @@ const planTransitions = {
   ARCHIVED: [],
 };
 
+function getPaging(req) {
+  const hasPaging = req.query.before !== undefined || req.query.limit !== undefined;
+  const limit = Math.min(
+    Math.max(1, Number(req.query.limit) || env.PAGE_DEFAULT_LIMIT),
+    env.PAGE_MAX_LIMIT
+  );
+  const beforeDate = req.query.before ? new Date(req.query.before) : null;
+  return { hasPaging, limit, beforeDate };
+}
+
 async function updateStudyPlan(req) {
   const plan = await StudyPlan.findOne({ _id: req.params.id, userId: req.user.id });
   if (!plan) return null;
@@ -56,46 +71,65 @@ async function updateStudyPlan(req) {
   if (nextStatus === 'REJECTED' && !plan.rejectedAt) plan.rejectedAt = new Date();
   if (nextStatus === 'ARCHIVED' && !plan.archivedAt) plan.archivedAt = new Date();
   await plan.save();
+  invalidateUserContext(req.user.id);
   return plan;
 }
 
 function crud(model, path, schema, { createDocument, updateDocument } = {}) {
   const router = Router();
   router.get(path, async (req, res, next) => {
-    try { res.json(await model.find({ userId: req.user.id, isDeleted: { $ne: true } }).sort({ createdAt: -1 })); }
-    catch (err) { next(err); }
+    try {
+      const { hasPaging, limit, beforeDate } = getPaging(req);
+      const filter = { userId: req.user.id };
+      if (model === StudyTask || model === Subject) {
+        filter.isDeleted = false;
+      }
+      if (beforeDate) filter.createdAt = { $lt: beforeDate };
+
+      const query = model.find(filter).sort({ createdAt: -1 }).lean();
+      if (hasPaging) query.limit(limit);
+
+      const docs = await query;
+      res.json(docs);
+    } catch (err) { next(err); }
   });
+
   router.post(path, validateBody(schema), async (req, res, next) => {
     try {
       const document = createDocument
         ? await createDocument(req)
         : await model.create({ ...req.body, userId: req.user.id });
+      invalidateUserContext(req.user.id);
       res.status(201).json(document);
-    }
-    catch (err) { next(err); }
+    } catch (err) { next(err); }
   });
+
   router.patch(`${path}/:id`, validateBody(schema.partial()), async (req, res, next) => {
     try {
       const document = updateDocument
         ? await updateDocument(req)
         : await model.findOneAndUpdate({ _id: req.params.id, userId: req.user.id }, req.body, { new: true, runValidators: true });
       if (!document) throw new AppError(404, 'NOT_FOUND', 'Resource not found.');
+      invalidateUserContext(req.user.id);
       res.json(document);
     } catch (err) { next(err); }
   });
+
   router.delete(`${path}/:id`, async (req, res, next) => {
     try {
       const document = model === StudyTask
         ? await model.findOneAndUpdate(
-          { _id: req.params.id, userId: req.user.id, isDeleted: { $ne: true } },
+          { _id: req.params.id, userId: req.user.id, isDeleted: false },
           { $set: { isDeleted: true, updatedAt: new Date() } },
           { new: true, timestamps: false }
         )
         : await model.findOneAndDelete({ _id: req.params.id, userId: req.user.id });
       if (!document) throw new AppError(404, 'NOT_FOUND', 'Resource not found.');
+      invalidateUserContext(req.user.id);
       res.status(200).json({ success: true });
     } catch (err) { next(err); }
   });
+
   return router;
 }
 
@@ -107,7 +141,9 @@ router.use(crud(StudyPlan, '/study-plans', planSchema, {
     if (req.body.status && req.body.status !== 'DRAFT') {
       throw new AppError(400, 'BAD_REQUEST', 'New study plans must start as DRAFT.');
     }
-    return StudyPlan.create({ ...req.body, userId: req.user.id, status: 'DRAFT' });
+    const created = await StudyPlan.create({ ...req.body, userId: req.user.id, status: 'DRAFT' });
+    invalidateUserContext(req.user.id);
+    return created;
   },
   updateDocument: updateStudyPlan,
 }));

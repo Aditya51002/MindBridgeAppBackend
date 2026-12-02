@@ -4,9 +4,10 @@ import nodemailer from 'nodemailer';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { PasswordResetToken } from '../../models/password-reset-token.model.js';
+import { RefreshToken } from '../../models/refresh-token.model.js';
 import { User } from '../../models/user.model.js';
 import { AppError } from '../../utils/AppError.js';
-import { signAccessToken } from '../../utils/jwt.js';
+import { generateRefreshToken, hashRefreshToken, signAccessToken } from '../../utils/jwt.js';
 
 const BCRYPT_ROUNDS = 10;
 const RESET_TOKEN_TTL_MS = 30 * 60 * 1000;
@@ -22,6 +23,18 @@ function toPublicUser(user) {
     email: user.email,
     createdAt,
   };
+}
+
+async function issueRefreshToken(userId) {
+  const rawToken = generateRefreshToken();
+  const tokenHash = hashRefreshToken(rawToken);
+  const ttlMs = (env.REFRESH_TOKEN_TTL_DAYS || 30) * 24 * 60 * 60 * 1000;
+  await RefreshToken.create({
+    userId,
+    tokenHash,
+    expiresAt: new Date(Date.now() + ttlMs),
+  });
+  return rawToken;
 }
 
 export function createEmailTransporter() {
@@ -64,8 +77,9 @@ export async function registerUser({ fullName, email, password }) {
     throw err;
   }
   const token = signAccessToken(user._id.toString());
+  const refreshToken = await issueRefreshToken(user._id);
 
-  return { token, user: toPublicUser(user) };
+  return { token, refreshToken, user: toPublicUser(user) };
 }
 
 export async function loginUser({ email, password }) {
@@ -81,7 +95,30 @@ export async function loginUser({ email, password }) {
   }
 
   const token = signAccessToken(user._id.toString());
-  return { token, user: toPublicUser(user) };
+  const refreshToken = await issueRefreshToken(user._id);
+  return { token, refreshToken, user: toPublicUser(user) };
+}
+
+export async function refreshSession({ refreshToken }) {
+  const tokenHash = hashRefreshToken(refreshToken);
+  const existing = await RefreshToken.findOneAndDelete({
+    tokenHash,
+    expiresAt: { $gt: new Date() },
+  });
+  if (!existing) {
+    throw new AppError(401, 'UNAUTHORIZED', 'Invalid or expired refresh token.');
+  }
+  const token = signAccessToken(existing.userId.toString());
+  const newRefreshToken = await issueRefreshToken(existing.userId);
+  return { token, refreshToken: newRefreshToken };
+}
+
+export async function logoutUser({ refreshToken }) {
+  if (refreshToken) {
+    const tokenHash = hashRefreshToken(refreshToken);
+    await RefreshToken.deleteOne({ tokenHash });
+  }
+  return { success: true, message: 'Logged out successfully.' };
 }
 
 export async function requestPasswordReset({ email }, deps = {}) {
