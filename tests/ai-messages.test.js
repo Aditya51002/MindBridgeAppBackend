@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals';
 import express from 'express';
 import request from 'supertest';
+import { assessmentQuestions } from '../src/modules/learningProfile/assessment.definition.js';
 
 process.env.NODE_ENV = 'test';
 process.env.MONGODB_URI = 'mongodb://localhost:27017/calmweek_test';
@@ -9,7 +10,7 @@ process.env.AI_SERVICE_ENABLED = 'true';
 process.env.AI_SERVICE_URL = 'http://127.0.0.1:8000';
 process.env.AI_SERVICE_API_KEY = 'test-internal-key-at-least-32-chars';
 
-const state = { messages: [], conversations: [], fixtures: {}, failAssistantCreate: 0 };
+const state = { messages: [], conversations: [], fixtures: {}, learningProfiles: {}, failAssistantCreate: 0 };
 const makeQuery = (records) => {
   let limit = Infinity;
   return {
@@ -67,11 +68,25 @@ function fixtureModel(name) {
 const MoodCheckIn = fixtureModel('moods');
 const Assessment = fixtureModel('assessments');
 const StudyTask = fixtureModel('study');
+const profileAnswers = (supportPreference) => Object.fromEntries(assessmentQuestions.map((question) => [
+  question.id,
+  {
+    selected: question.id === 'q15'
+      ? [supportPreference]
+      : question.type === 'multiple' ? [question.choices[0].value] : question.choices[0].value,
+  },
+]));
+const LearningProfile = {
+  findOne: jest.fn(({ userId }) => ({
+    lean: async () => state.learningProfiles[userId] ?? null,
+  })),
+};
 const askRag = jest.fn();
 
 jest.unstable_mockModule('../src/models/ai.model.js', () => ({ Conversation, ConversationMessage }));
 jest.unstable_mockModule('../src/models/wellness.model.js', () => ({ MoodCheckIn, Assessment, JournalEntry: {} }));
 jest.unstable_mockModule('../src/models/planner.model.js', () => ({ StudyPlan, StudySession, StudyTask, Subject }));
+jest.unstable_mockModule('../src/models/learning-profile.model.js', () => ({ LearningProfile }));
 jest.unstable_mockModule('../src/integrations/rag/rag.client.js', () => ({ askRag, retrieveRag: jest.fn() }));
 
 const jwt = (await import('jsonwebtoken')).default;
@@ -108,6 +123,7 @@ describe('AI message persistence, idempotency, and context isolation', () => {
       { _id: conversationC, userId: 'user-a', type: 'STUDY_PLANNER', updatedAt: new Date(), async save() { return this; } },
     ];
     state.fixtures = {};
+    state.learningProfiles = {};
     state.failAssistantCreate = 0;
     jest.clearAllMocks();
     askRag.mockResolvedValue(success());
@@ -226,6 +242,10 @@ describe('AI message persistence, idempotency, and context isolation', () => {
         'user-b': [{ title: 'User B study task', scheduledDate: '2026-12-03', status: 'PENDING', priority: 'LOW' }],
       },
     };
+    state.learningProfiles = {
+      'user-a': { assessmentStatus: 'COMPLETED', answers: profileAnswers('listen') },
+      'user-b': { assessmentStatus: 'COMPLETED', answers: profileAnswers('practical-solutions') },
+    };
     const contextFlags = { includeMoodSummary: true, includeAssessmentSummary: true, includeStudySummary: true, moodSummary: 'client override' };
     await send('user-a', conversationA, { requestId: 'req-context-a', content: 'Help me plan', context: contextFlags });
     await send('user-b', conversationB, { requestId: 'req-context-b', content: 'Help me plan', context: contextFlags });
@@ -235,6 +255,8 @@ describe('AI message persistence, idempotency, and context isolation', () => {
     expect(contextA).not.toContain('User B');
     expect(contextA).not.toContain('private note');
     expect(contextA).not.toContain('client override');
+    expect(contextA).toContain('listen');
+    expect(contextB).toContain('practical-solutions');
     expect(contextB).toContain('User B study task');
     expect(contextB).not.toContain('User A');
   });
@@ -242,5 +264,19 @@ describe('AI message persistence, idempotency, and context isolation', () => {
   test('context flags default off', async () => {
     await send('user-a', conversationA, { requestId: 'req-no-context', content: 'No context' });
     expect(askRag.mock.calls[0][0].context).toEqual({});
+  });
+
+  test('ignores incomplete learning profiles in authorized assessment context', async () => {
+    state.learningProfiles['user-a'] = {
+      assessmentStatus: 'IN_PROGRESS',
+      answers: { q1: { selected: '25-45' } },
+    };
+    await send('user-a', conversationA, {
+      requestId: 'req-incomplete-profile',
+      content: 'Help me manage stress',
+      context: { includeAssessmentSummary: true },
+    });
+    expect(askRag.mock.calls[0][0].context.assessmentSummary).toContain('"preferences":null');
+    expect(askRag.mock.calls[0][0].context.assessmentSummary).toContain('non-clinical');
   });
 });

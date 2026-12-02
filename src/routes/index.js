@@ -7,6 +7,7 @@ import moodRouter from '../modules/wellness/wellness.routes.js';
 import plannerRouter from '../modules/planner/planner.routes.js';
 import syncRouter from '../modules/sync/sync.routes.js';
 import supportResourcesRouter from '../modules/supportResources/supportResources.routes.js';
+import { learningAssessmentRouter, learningProfileRouter } from '../modules/learningProfile/learning-profile.routes.js';
 
 const router = Router();
 
@@ -27,6 +28,8 @@ router.use('/sync', syncRouter);
 router.use('/ai', aiRouter);
 router.use('/mood', moodRouter);
 router.use('/assessments', moodRouter.assessmentRouter);
+router.use('/learning-assessment', learningAssessmentRouter);
+router.use('/learning-profile', learningProfileRouter);
 router.use('/journal', moodRouter.journalRouter);
 router.use('/planner', plannerRouter);
 router.use('/support-resources', supportResourcesRouter);

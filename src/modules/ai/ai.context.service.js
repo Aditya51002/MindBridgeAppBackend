@@ -1,5 +1,7 @@
 import { Assessment, MoodCheckIn } from '../../models/wellness.model.js';
+import { LearningProfile } from '../../models/learning-profile.model.js';
 import { StudyTask } from '../../models/planner.model.js';
+import { getSafeLearningPreferences } from '../learningProfile/assessment.definition.js';
 
 export async function getPersonalContext(userId, context) {
   const summaries = {};
@@ -8,8 +10,22 @@ export async function getPersonalContext(userId, context) {
     summaries.moodSummary = JSON.stringify(records.map(({ localDate, mood, intensity }) => ({ localDate, mood, intensity }))).slice(0, 2000);
   }
   if (context.includeAssessmentSummary) {
-    const records = await Assessment.find({ userId }).sort({ completedAt: -1 }).limit(3).lean();
-    summaries.assessmentSummary = JSON.stringify(records.map(({ totalScore, resultCategory, assessmentVersion, completedAt }) => ({ totalScore, resultCategory, assessmentVersion, completedAt }))).slice(0, 2000);
+    const [records, learningProfile] = await Promise.all([
+      Assessment.find({ userId }).sort({ completedAt: -1 }).limit(3).lean(),
+      LearningProfile.findOne({ userId, assessmentStatus: 'COMPLETED' }).lean(),
+    ]);
+    summaries.assessmentSummary = JSON.stringify({
+      assessmentResults: records.map(({ totalScore, resultCategory, assessmentVersion, completedAt }) => ({
+        totalScore,
+        resultCategory,
+        assessmentVersion,
+        completedAt,
+      })),
+      learningProfile: {
+        kind: 'self-reported, non-clinical learning preferences',
+        preferences: getSafeLearningPreferences(learningProfile),
+      },
+    }).slice(0, 3000);
   }
   if (context.includeStudySummary) {
     const records = await StudyTask.find({ userId, isDeleted: { $ne: true } }).sort({ scheduledDate: 1 }).limit(20).lean();

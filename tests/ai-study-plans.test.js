@@ -69,6 +69,10 @@ describe('personalized structured study-plan generation', () => {
     buildStudyPlanContext.mockResolvedValue({
       academic: { taskHistory: { completed: 2, missed: 1 } },
       wellness: { recentMoodEntries: [{ mood: 'VERY_LOW', stressIntensity: 5 }] },
+      learningProfile: {
+        profileVersion: 1,
+        preferences: { focus: { comfortableDuration: '25-45' } },
+      },
       unavailable: ['Subject difficulty is unavailable.'],
     });
     retrieveRag.mockResolvedValue({
@@ -99,7 +103,9 @@ describe('personalized structured study-plan generation', () => {
     const prompt = requestBody.contents[0].parts[0].text;
     const systemInstruction = requestBody.systemInstruction.parts[0].text;
     expect(prompt).toContain('"completed":2');
+    expect(prompt).toContain('"comfortableDuration":"25-45"');
     expect(prompt).toContain('Spaced practice supports durable learning.');
+    expect(systemInstruction).toContain('Treat the profile as editable preferences');
     expect(systemInstruction).toContain('A single negative mood entry must not automatically reduce the plan.');
     expect(StudyPlan.create).toHaveBeenCalledWith(expect.objectContaining({
       userId: 'user-a',
@@ -128,5 +134,45 @@ describe('personalized structured study-plan generation', () => {
     expect(response.status).toBe(502);
     expect(StudyPlan.create).not.toHaveBeenCalled();
     jest.restoreAllMocks();
+  });
+
+  test.each([429, 503])('reports Gemini HTTP %i as a temporary service failure', async (providerStatus) => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: false, status: providerStatus });
+    const response = await generate({
+      studentRequirements: 'Prepare for biology.',
+      existingSubjects: [{ id: 'subject-a', name: 'Biology' }],
+      availabilityContext: 'Two hours each evening.',
+    });
+
+    expect(response.status).toBe(503);
+    expect(response.body.code).toBe(providerStatus === 429 ? 'AI_SERVICE_RATE_LIMITED' : 'AI_SERVICE_UNAVAILABLE');
+    expect(StudyPlan.create).not.toHaveBeenCalled();
+  });
+
+  test('reports invalid Gemini credentials without exposing provider details', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: false, status: 401 });
+    const response = await generate({
+      studentRequirements: 'Prepare for biology.',
+      existingSubjects: [{ id: 'subject-a', name: 'Biology' }],
+      availabilityContext: 'Two hours each evening.',
+    });
+
+    expect(response.status).toBe(503);
+    expect(response.body).toMatchObject({
+      code: 'AI_SERVICE_CONFIGURATION_ERROR',
+      message: 'AI service is not configured correctly. Please contact support.',
+    });
+  });
+
+  test('reports a Gemini timeout as a gateway timeout', async () => {
+    jest.spyOn(globalThis, 'fetch').mockRejectedValue(Object.assign(new Error('timed out'), { name: 'TimeoutError' }));
+    const response = await generate({
+      studentRequirements: 'Prepare for biology.',
+      existingSubjects: [{ id: 'subject-a', name: 'Biology' }],
+      availabilityContext: 'Two hours each evening.',
+    });
+
+    expect(response.status).toBe(504);
+    expect(response.body.code).toBe('AI_SERVICE_TIMEOUT');
   });
 });

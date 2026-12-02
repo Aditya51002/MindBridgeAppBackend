@@ -1,6 +1,8 @@
 import { env } from '../../config/env.js';
 import { Assessment, JournalEntry, MoodCheckIn } from '../../models/wellness.model.js';
+import { LearningProfile } from '../../models/learning-profile.model.js';
 import { StudyPlan, StudySession, StudyTask, Subject } from '../../models/planner.model.js';
+import { getSafeLearningPreferences } from '../learningProfile/assessment.definition.js';
 
 const HISTORY_LIMIT = 30;
 
@@ -12,7 +14,7 @@ export async function buildStudyPlanContext(userId, { includeJournalContext = fa
   const today = asDateOnly(new Date());
   const windowStart = asDateOnly(new Date(Date.now() - env.STUDY_PLAN_HISTORY_DAYS * 24 * 60 * 60 * 1000));
   const scheduleThrough = asDateOnly(new Date(Date.now() + 60 * 24 * 60 * 60 * 1000));
-  const [subjects, tasks, sessions, moods, assessments, activePlans, journals] = await Promise.all([
+  const [subjects, tasks, sessions, moods, assessments, activePlans, journals, learningProfile] = await Promise.all([
     Subject.find({ userId }).sort({ createdAt: -1 }).limit(20).lean(),
     StudyTask.find({
       userId,
@@ -47,6 +49,7 @@ export async function buildStudyPlanContext(userId, { includeJournalContext = fa
       })
         .sort({ date: -1 }).limit(2).lean()
       : Promise.resolve([]),
+    LearningProfile.findOne({ userId, assessmentStatus: 'COMPLETED' }).lean(),
   ]);
 
   const normalizedTasks = tasks.map((task) => {
@@ -65,6 +68,7 @@ export async function buildStudyPlanContext(userId, { includeJournalContext = fa
   const missedTasks = eligibleTasks.filter(({ missed }) => missed).length;
   const stressValues = moods.map(({ intensity }) => intensity).filter(Number.isFinite);
   const elevatedMoodEntries = moods.filter(({ mood }) => ['LOW', 'VERY_LOW'].includes(mood)).length;
+  const safeLearningPreferences = getSafeLearningPreferences(learningProfile);
 
   return {
     historyWindow: {
@@ -113,9 +117,16 @@ export async function buildStudyPlanContext(userId, { includeJournalContext = fa
           : [],
       },
     },
+    learningProfile: safeLearningPreferences
+      ? {
+        assessmentVersion: learningProfile.assessmentVersion,
+        profileVersion: learningProfile.profileVersion,
+        preferences: safeLearningPreferences,
+      }
+      : null,
     unavailable: [
       'Exam dates and subject difficulty are not stored in the backend planner models.',
-      'Study-time and break preferences are not stored in the backend.',
+      ...(learningProfile ? [] : ['No completed learning profile is available.']),
       'No relaxation-activity history is available.',
       'Journal context is excluded unless explicitly requested.',
     ],

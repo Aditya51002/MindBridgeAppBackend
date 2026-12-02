@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { ZodError, z } from 'zod';
 import { env } from '../../config/env.js';
+import { logger } from '../../config/logger.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
 import { validateBody } from '../../middleware/validate.middleware.js';
 import { Conversation, ConversationMessage } from '../../models/ai.model.js';
@@ -64,12 +65,28 @@ async function generateText(contents, { json = false, systemInstruction } = {}) 
         ...(systemInstruction ? { systemInstruction: { parts: [{ text: systemInstruction }] } } : {}),
         ...(json ? { generationConfig: { responseMimeType: 'application/json', temperature: 0.4 } } : {}),
       }),
+      signal: AbortSignal.timeout(env.AI_SERVICE_TIMEOUT_MS),
     });
-  } catch {
-    throw new AppError(502, 'BAD_GATEWAY', 'AI service is unavailable. Please try again later.');
+  } catch (error) {
+    const errorName = error instanceof Error ? error.name : 'UnknownError';
+    if (errorName === 'TimeoutError' || errorName === 'AbortError') {
+      throw new AppError(504, 'AI_SERVICE_TIMEOUT', 'AI service timed out. Please try again.');
+    }
+    logger.warn({ model: env.AI_MODEL, errorName }, 'Gemini generation request failed');
+    throw new AppError(503, 'AI_SERVICE_UNAVAILABLE', 'AI service is unavailable. Please try again later.');
   }
   if (!response.ok) {
-    throw new AppError(502, 'BAD_GATEWAY', 'AI service could not complete the request. Please try again later.');
+    logger.warn({ model: env.AI_MODEL, providerStatus: response.status }, 'Gemini generation request failed');
+    if (response.status === 429) {
+      throw new AppError(503, 'AI_SERVICE_RATE_LIMITED', 'AI service is busy. Please try again later.');
+    }
+    if (response.status === 401 || response.status === 403) {
+      throw new AppError(503, 'AI_SERVICE_CONFIGURATION_ERROR', 'AI service is not configured correctly. Please contact support.');
+    }
+    if (response.status >= 500) {
+      throw new AppError(503, 'AI_SERVICE_UNAVAILABLE', 'AI service is unavailable. Please try again later.');
+    }
+    throw new AppError(502, 'AI_SERVICE_INVALID_RESPONSE', 'AI service could not complete the request. Please try again later.');
   }
   let result;
   try { result = await response.json(); }
@@ -313,8 +330,8 @@ router.post('/study-plans/generate', validateBody(generatePlanSchema), async (re
           ? 'Approved educational material retrieved.'
           : 'No suitable approved educational material was retrieved.',
     };
-    const systemInstruction = 'Create an evidence-based, realistic study plan. Return only JSON with title, summary, and sessions. The summary must briefly explain significant workload adjustments. Use available data only; never invent deadlines, preferences, subject weaknesses, or context. Respect current commitments, make recovery time possible, and adapt workload to actual completion history. A single negative mood entry must not automatically reduce the plan. Use mood and stress only as non-clinical context. Do not guarantee academic results. Clearly distinguish educational source evidence from personal context. If context is unavailable, state that in the summary rather than guessing.';
-    const prompt = `Return JSON with exactly this shape: {"title":"string","summary":"string","sessions":[{"temporaryId":"string","subjectId":"string or null","title":"string","description":"string","date":"YYYY-MM-DD","startTime":"HH:mm","endTime":"HH:mm","durationMinutes":60,"sessionType":"FOCUS|SHORT_BREAK|LONG_BREAK","priority":"LOW|MEDIUM|HIGH"}]}. Use only supplied subject IDs. Dates must not be earlier than today. Keep the sessions realistic for the provided availability and existing commitments. Context: ${JSON.stringify(generationContext)}`;
+    const systemInstruction = 'Create an evidence-based, realistic study plan. Return only JSON with title, summary, and sessions. The summary must briefly explain significant workload adjustments and, when a completed learning profile is supplied, how its self-reported preferences shaped the plan. Treat the profile as editable preferences, not verified or permanent traits. Use available data only; never invent deadlines, preferences, subject weaknesses, or context. Respect current commitments and stated availability, make recovery time possible, and adapt workload to actual completion history. Use comfortable focus duration, productive time, learning and revision methods, and motivation preferences when they fit availability. A single negative mood entry must not automatically reduce the plan. Use mood and stress only as non-clinical context. Do not guarantee academic results. Clearly distinguish educational source evidence from personal context. If context is unavailable, state that in the summary rather than guessing.';
+    const prompt = `Return JSON with exactly this shape: {"title":"string","summary":"string","sessions":[{"temporaryId":"string","subjectId":"string or null","title":"string","description":"string","date":"YYYY-MM-DD","startTime":"HH:mm","endTime":"HH:mm","durationMinutes":60,"sessionType":"FOCUS|SHORT_BREAK|LONG_BREAK","priority":"LOW|MEDIUM|HIGH"}]}. Use only supplied subject IDs. Dates must not be earlier than today. Keep the sessions realistic for the provided availability and existing commitments. If a learning profile is present, use it only as a self-reported preference and mention its influence briefly in the summary. Context: ${JSON.stringify(generationContext)}`;
     const raw = await generateText([{ role: 'user', parts: [{ text: prompt }] }], { json: true, systemInstruction });
     let decoded;
     try { decoded = JSON.parse(raw); }
