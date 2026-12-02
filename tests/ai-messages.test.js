@@ -87,7 +87,16 @@ jest.unstable_mockModule('../src/models/ai.model.js', () => ({ Conversation, Con
 jest.unstable_mockModule('../src/models/wellness.model.js', () => ({ MoodCheckIn, Assessment, JournalEntry: {} }));
 jest.unstable_mockModule('../src/models/planner.model.js', () => ({ StudyPlan, StudySession, StudyTask, Subject }));
 jest.unstable_mockModule('../src/models/learning-profile.model.js', () => ({ LearningProfile }));
-jest.unstable_mockModule('../src/integrations/rag/rag.client.js', () => ({ askRag, retrieveRag: jest.fn() }));
+jest.unstable_mockModule('../src/integrations/rag/rag.client.js', () => ({
+  askRag,
+  retrieveRag: jest.fn(),
+  generateStudyPlan: jest.fn(),
+  getInsights: jest.fn(),
+  reflectJournal: jest.fn(),
+  summarize: jest.fn(),
+  voiceSession: jest.fn(),
+  safetyCheck: jest.fn(),
+}));
 
 const jwt = (await import('jsonwebtoken')).default;
 const { default: aiRouter } = await import('../src/modules/ai/ai.routes.js');

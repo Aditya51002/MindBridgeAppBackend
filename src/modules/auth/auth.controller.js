@@ -1,4 +1,4 @@
-import { confirmPasswordReset, loginUser, registerUser, requestPasswordReset } from './auth.service.js';
+import { confirmPasswordReset, loginUser, logoutUser, refreshSession, registerUser, requestPasswordReset } from './auth.service.js';
 
 export async function register(req, res, next) {
   try {
@@ -12,6 +12,24 @@ export async function register(req, res, next) {
 export async function login(req, res, next) {
   try {
     const result = await loginUser(req.body);
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function refresh(req, res, next) {
+  try {
+    const result = await refreshSession(req.body);
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function logout(req, res, next) {
+  try {
+    const result = await logoutUser(req.body);
     res.status(200).json(result);
   } catch (err) {
     next(err);

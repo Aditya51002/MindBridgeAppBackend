@@ -1,0 +1,65 @@
+[
+  {
+    "id": "plan.get",
+    "description": "Get the user's active or draft study plan",
+    "parameters": [],
+    "requiresConfirmation": false,
+    "allowedRoles": ["Student"],
+    "isEnabled": true
+  },
+  {
+    "id": "task.create",
+    "description": "Create a new study task",
+    "parameters": [
+      { "name": "title", "type": "string", "required": true },
+      { "name": "scheduledDate", "type": "string", "required": true },
+      { "name": "priority", "type": "string", "required": false },
+      { "name": "description", "type": "string", "required": false }
+    ],
+    "requiresConfirmation": true,
+    "allowedRoles": ["Student"],
+    "isEnabled": true
+  },
+  {
+    "id": "task.reschedule",
+    "description": "Reschedule an existing study task",
+    "parameters": [
+      { "name": "taskId", "type": "string", "required": true },
+      { "name": "scheduledDate", "type": "string", "required": true }
+    ],
+    "requiresConfirmation": true,
+    "allowedRoles": ["Student"],
+    "isEnabled": true
+  },
+  {
+    "id": "task.complete",
+    "description": "Mark a study task as completed",
+    "parameters": [
+      { "name": "taskId", "type": "string", "required": true }
+    ],
+    "requiresConfirmation": true,
+    "allowedRoles": ["Student"],
+    "isEnabled": true
+  },
+  {
+    "id": "summary.source_data",
+    "description": "Get raw source data items for summarization",
+    "parameters": [
+      { "name": "target", "type": "string", "required": true },
+      { "name": "range", "type": "string", "required": false }
+    ],
+    "requiresConfirmation": false,
+    "allowedRoles": ["Student"],
+    "isEnabled": true
+  },
+  {
+    "id": "study_plan.generate_draft",
+    "description": "Generate a new draft study plan",
+    "parameters": [
+      { "name": "studentRequirements", "type": "string", "required": true }
+    ],
+    "requiresConfirmation": true,
+    "allowedRoles": ["Student"],
+    "isEnabled": true
+  }
+]

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { AppError } from './AppError.js';
@@ -11,7 +12,7 @@ function requireJwtSecret() {
 
 export function signAccessToken(userId) {
   return jwt.sign({ sub: String(userId) }, requireJwtSecret(), {
-    expiresIn: env.JWT_EXPIRES_IN,
+    expiresIn: env.ACCESS_TOKEN_TTL || env.JWT_EXPIRES_IN,
   });
 }
 
@@ -29,4 +30,12 @@ export function verifyAccessToken(token) {
     }
     throw new AppError(401, 'UNAUTHORIZED', 'Invalid authentication token.');
   }
+}
+
+export function generateRefreshToken() {
+  return crypto.randomBytes(40).toString('hex');
+}
+
+export function hashRefreshToken(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
 }

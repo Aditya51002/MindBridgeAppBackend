@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 const timestamps = { timestamps: true };
 
 const moodCheckInSchema = new mongoose.Schema({
-  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   syncId: { type: String },
   syncAt: { type: Date },
   isDeleted: { type: Boolean, default: false },
@@ -14,9 +14,11 @@ const moodCheckInSchema = new mongoose.Schema({
 }, timestamps);
 moodCheckInSchema.index({ userId: 1, localDate: 1 }, { unique: true });
 moodCheckInSchema.index({ userId: 1, syncId: 1 }, { unique: true, partialFilterExpression: { syncId: { $type: 'string' } } });
+moodCheckInSchema.index({ userId: 1, updatedAt: 1 });
+moodCheckInSchema.index({ userId: 1, syncAt: 1 });
 
 const assessmentSchema = new mongoose.Schema({
-  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   totalScore: { type: Number, required: true, min: 0 },
   resultCategory: { type: String, required: true },
   assessmentVersion: { type: String, required: true },
@@ -27,9 +29,10 @@ const assessmentSchema = new mongoose.Schema({
     _id: false,
   }],
 }, timestamps);
+assessmentSchema.index({ userId: 1, completedAt: -1 });
 
 const journalSchema = new mongoose.Schema({
-  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   syncId: { type: String },
   syncAt: { type: Date },
   isDeleted: { type: Boolean, default: false },
@@ -39,6 +42,8 @@ const journalSchema = new mongoose.Schema({
   mood: { type: String, enum: ['VERY_HAPPY', 'HAPPY', 'NEUTRAL', 'LOW', 'VERY_LOW'] },
 }, timestamps);
 journalSchema.index({ userId: 1, syncId: 1 }, { unique: true, partialFilterExpression: { syncId: { $type: 'string' } } });
+journalSchema.index({ userId: 1, updatedAt: 1 });
+journalSchema.index({ userId: 1, syncAt: 1 });
 
 export const MoodCheckIn = mongoose.models?.MoodCheckIn || mongoose.model('MoodCheckIn', moodCheckInSchema);
 export const Assessment = mongoose.models?.Assessment || mongoose.model('Assessment', assessmentSchema);

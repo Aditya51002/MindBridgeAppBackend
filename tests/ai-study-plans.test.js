@@ -1,11 +1,11 @@
 import { jest } from '@jest/globals';
 import express from 'express';
 import request from 'supertest';
+import { AppError } from '../src/utils/AppError.js';
 
 process.env.NODE_ENV = 'test';
 process.env.MONGODB_URI = 'mongodb://localhost:27017/calmweek_test';
 process.env.JWT_SECRET = 'test-jwt-secret-key-at-least-32-chars';
-process.env.GEMINI_API_KEY = 'test-gemini-api-key';
 process.env.AI_SERVICE_ENABLED = 'true';
 process.env.AI_SERVICE_URL = 'http://127.0.0.1:8000';
 process.env.AI_SERVICE_API_KEY = 'test-internal-key-at-least-32-chars';
@@ -21,6 +21,7 @@ const Conversation = {};
 const ConversationMessage = {};
 const buildStudyPlanContext = jest.fn();
 const retrieveRag = jest.fn();
+const generateStudyPlan = jest.fn();
 
 jest.unstable_mockModule('../src/models/ai.model.js', () => ({ Conversation, ConversationMessage }));
 jest.unstable_mockModule('../src/models/planner.model.js', () => ({ StudyPlan, StudyTask, StudySession, Subject }));
@@ -28,6 +29,12 @@ jest.unstable_mockModule('../src/modules/ai/study-plan-context.service.js', () =
 jest.unstable_mockModule('../src/integrations/rag/rag.client.js', () => ({
   askRag: jest.fn(),
   retrieveRag,
+  generateStudyPlan,
+  getInsights: jest.fn(),
+  reflectJournal: jest.fn(),
+  summarize: jest.fn(),
+  voiceSession: jest.fn(),
+  safetyCheck: jest.fn(),
 }));
 
 const jwt = (await import('jsonwebtoken')).default;
@@ -78,13 +85,10 @@ describe('personalized structured study-plan generation', () => {
     retrieveRag.mockResolvedValue({
       sources: [{ documentId: 'resource-1', title: 'Study techniques', page: 2, snippet: 'Spaced practice supports durable learning.' }],
     });
+    generateStudyPlan.mockResolvedValue(generatedPlan());
   });
 
   test('combines authorized personal context with retrieved educational sources and persists a draft', async () => {
-    const fetch = jest.spyOn(globalThis, 'fetch').mockResolvedValue({
-      ok: true,
-      json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(generatedPlan()) }] } }] }),
-    });
     const response = await generate({
       userId: 'spoofed-user',
       studentRequirements: 'Prepare for biology.',
@@ -99,14 +103,10 @@ describe('personalized structured study-plan generation', () => {
       conversationType: 'STUDY_PLANNER',
       limit: 5,
     }));
-    const requestBody = JSON.parse(fetch.mock.calls[0][1].body);
-    const prompt = requestBody.contents[0].parts[0].text;
-    const systemInstruction = requestBody.systemInstruction.parts[0].text;
-    expect(prompt).toContain('"completed":2');
-    expect(prompt).toContain('"comfortableDuration":"25-45"');
-    expect(prompt).toContain('Spaced practice supports durable learning.');
-    expect(systemInstruction).toContain('Treat the profile as editable preferences');
-    expect(systemInstruction).toContain('A single negative mood entry must not automatically reduce the plan.');
+    expect(generateStudyPlan).toHaveBeenCalledWith(expect.objectContaining({
+      userId: 'user-a',
+      studentRequirements: 'Prepare for biology.',
+    }));
     expect(StudyPlan.create).toHaveBeenCalledWith(expect.objectContaining({
       userId: 'user-a',
       status: 'DRAFT',
@@ -114,17 +114,14 @@ describe('personalized structured study-plan generation', () => {
     }));
     expect(response.body.planId).toBe(generatedId);
     expect(response.body.sessions[0].temporaryId).toBeTruthy();
-    fetch.mockRestore();
   });
 
   test('rejects generated sessions in the past without persisting the plan', async () => {
-    jest.spyOn(globalThis, 'fetch').mockResolvedValue({
-      ok: true,
-      json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({
-        ...generatedPlan(),
-        sessions: [{ ...generatedPlan().sessions[0], date: '2000-01-01' }],
-      }) }] } }] }),
+    generateStudyPlan.mockResolvedValueOnce({
+      ...generatedPlan(),
+      sessions: [{ ...generatedPlan().sessions[0], date: '2000-01-01' }],
     });
+
     const response = await generate({
       studentRequirements: 'Prepare for biology.',
       existingSubjects: [{ id: 'subject-a', name: 'Biology' }],
@@ -133,11 +130,10 @@ describe('personalized structured study-plan generation', () => {
 
     expect(response.status).toBe(502);
     expect(StudyPlan.create).not.toHaveBeenCalled();
-    jest.restoreAllMocks();
   });
 
-  test.each([429, 503])('reports Gemini HTTP %i as a temporary service failure', async (providerStatus) => {
-    jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: false, status: providerStatus });
+  test('reports AI service failure gracefully', async () => {
+    generateStudyPlan.mockRejectedValueOnce(new AppError(503, 'AI_SERVICE_UNAVAILABLE', 'AI service is unavailable.'));
     const response = await generate({
       studentRequirements: 'Prepare for biology.',
       existingSubjects: [{ id: 'subject-a', name: 'Biology' }],
@@ -145,34 +141,6 @@ describe('personalized structured study-plan generation', () => {
     });
 
     expect(response.status).toBe(503);
-    expect(response.body.code).toBe(providerStatus === 429 ? 'AI_SERVICE_RATE_LIMITED' : 'AI_SERVICE_UNAVAILABLE');
     expect(StudyPlan.create).not.toHaveBeenCalled();
-  });
-
-  test('reports invalid Gemini credentials without exposing provider details', async () => {
-    jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: false, status: 401 });
-    const response = await generate({
-      studentRequirements: 'Prepare for biology.',
-      existingSubjects: [{ id: 'subject-a', name: 'Biology' }],
-      availabilityContext: 'Two hours each evening.',
-    });
-
-    expect(response.status).toBe(503);
-    expect(response.body).toMatchObject({
-      code: 'AI_SERVICE_CONFIGURATION_ERROR',
-      message: 'AI service is not configured correctly. Please contact support.',
-    });
-  });
-
-  test('reports a Gemini timeout as a gateway timeout', async () => {
-    jest.spyOn(globalThis, 'fetch').mockRejectedValue(Object.assign(new Error('timed out'), { name: 'TimeoutError' }));
-    const response = await generate({
-      studentRequirements: 'Prepare for biology.',
-      existingSubjects: [{ id: 'subject-a', name: 'Biology' }],
-      availabilityContext: 'Two hours each evening.',
-    });
-
-    expect(response.status).toBe(504);
-    expect(response.body.code).toBe('AI_SERVICE_TIMEOUT');
   });
 });

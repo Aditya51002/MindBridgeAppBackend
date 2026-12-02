@@ -38,9 +38,17 @@ async function start() {
   try {
     await connectDatabase();
     await ConversationMessage.createIndexes();
+    if (env.MONGO_SYNC_INDEXES) {
+      logger.info('Syncing MongoDB indexes...');
+      await Promise.all([
+        ConversationMessage.syncIndexes(),
+      ]);
+    }
     server = app.listen(env.PORT, () => {
       logger.info({ port: env.PORT, env: env.NODE_ENV }, 'CalmWeek backend listening');
     });
+    server.requestTimeout = env.REQUEST_TIMEOUT_MS;
+    server.headersTimeout = env.REQUEST_TIMEOUT_MS + 5000;
   } catch (err) {
     logger.fatal({ err }, 'Failed to start server');
     process.exit(1);
