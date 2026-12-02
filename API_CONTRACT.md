@@ -152,10 +152,11 @@ SMTP must be configured for delivery; delivery failures return `503 Service Unav
 **Request (`CreateConversationRequest`)**
 ```json
 {
-  "title": "Exam Stress Support"
+  "title": "Exam Stress Support",
+  "type": "WELLNESS"
 }
 ```
-*Note: `title` is nullable (`String? = null`).*
+`title` is nullable and optional. `type` is `WELLNESS` or `STUDY_PLANNER`; it defaults to `WELLNESS` when omitted.
 
 **Response (`201 Created` / `ConversationDto`)**
 ```json
@@ -163,6 +164,7 @@ SMTP must be configured for delivery; delivery failures return `503 Service Unav
   "id": "conv_123456789",
   "userId": "usr_987654321",
   "title": "Exam Stress Support",
+  "type": "WELLNESS",
   "createdAt": "2026-12-01T12:30:00Z",
   "updatedAt": "2026-12-01T12:30:00Z"
 }
@@ -171,6 +173,7 @@ SMTP must be configured for delivery; delivery failures return `503 Service Unav
 ### 2.2 List Conversations
 - **Endpoint:** `GET /api/v1/ai/conversations`
 - **Authentication:** Bearer Token
+- Optional query parameter: `type=WELLNESS` or `type=STUDY_PLANNER`.
 
 **Response (`200 OK` / `List<ConversationDto>`)**
 ```json
@@ -179,6 +182,7 @@ SMTP must be configured for delivery; delivery failures return `503 Service Unav
     "id": "conv_123456789",
     "userId": "usr_987654321",
     "title": "Exam Stress Support",
+    "type": "WELLNESS",
     "createdAt": "2026-12-01T12:30:00Z",
     "updatedAt": "2026-12-01T12:35:00Z"
   }
@@ -430,6 +434,7 @@ For new endpoints, return appropriate HTTP status codes and adhere to:
 ## 8. Changelog
 
 - **2026-12-02:** Implemented authenticated offline sync and AI companion/study-plan generation routes; documented backend auth behavior.
+- **2026-12-02:** Added AI conversation types and optional type filtering to match Android Retrofit requests.
 
 - **2026-12-01 (2):** Updated Base URL to `https://mindbridgeappbackend.onrender.com/`; added Exam Stress Check-in, Stress Assessment, and Exam Stress Journal (`ExamJournalEntryUi`) contracts and noted client-only Calm Corner.
 - **2026-12-01:** Unified `API_CONTRACT.md` with implementation status tags (`IMPLEMENTED (Backend)`, `ANDROID CONTRACT`, `LOCAL ONLY / PLANNED`), added `POST /api/v1/support-resources/nearby` from `backend/src/supportResources/`, verified AI/Study Plan DTOs against `AIApiService.kt`, `ChatDtos.kt`, and `StudyPlanDtos.kt`, and added planned planner sync section.

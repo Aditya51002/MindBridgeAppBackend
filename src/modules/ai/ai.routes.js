@@ -10,7 +10,11 @@ import { askRag } from '../../integrations/rag/rag.client.js';
 import { getPersonalContext } from './ai.context.service.js';
 
 const router = Router();
-const conversationSchema = z.object({ title: z.string().trim().min(1).max(200) });
+const conversationTypeSchema = z.enum(['WELLNESS', 'STUDY_PLANNER']);
+const conversationSchema = z.object({
+  title: z.string().trim().min(1).max(200).nullable().optional(),
+  type: conversationTypeSchema.default('WELLNESS'),
+});
 const messageSchema = z.object({
   content: z.string().trim().min(1).max(10000),
   requestId: z.string().trim().min(1).max(100).optional(),
@@ -100,11 +104,16 @@ async function clearGeneratedResult(message) {
 router.use(authMiddleware);
 router.post('/conversations', validateBody(conversationSchema), async (req, res, next) => {
   try {
-    const conversation = await Conversation.create({ userId: req.user.id, title: req.body.title });
+    const conversation = await Conversation.create({
+      userId: req.user.id,
+      title: req.body.title ?? null,
+      type: req.body.type,
+    });
     res.status(201).json({
       id: String(conversation._id),
       userId: String(conversation.userId),
       title: conversation.title,
+      type: conversation.type,
       createdAt: conversation.createdAt,
       updatedAt: conversation.updatedAt,
     });
@@ -113,8 +122,19 @@ router.post('/conversations', validateBody(conversationSchema), async (req, res,
 
 router.get('/conversations', async (req, res, next) => {
   try {
-    const conversations = await Conversation.find({ userId: req.user.id }).sort({ updatedAt: -1 }).lean();
-    res.json(conversations.map(({ _id, userId, title, createdAt, updatedAt }) => ({ id: String(_id), userId: String(userId), title, createdAt, updatedAt })));
+    const type = req.query.type === undefined ? undefined : conversationTypeSchema.parse(req.query.type);
+    const filter = { userId: req.user.id };
+    if (type === 'WELLNESS') filter.$or = [{ type }, { type: { $exists: false } }];
+    else if (type) filter.type = type;
+    const conversations = await Conversation.find(filter).sort({ updatedAt: -1 }).lean();
+    res.json(conversations.map(({ _id, userId, title, type: conversationType, createdAt, updatedAt }) => ({
+      id: String(_id),
+      userId: String(userId),
+      title: title ?? null,
+      type: conversationType ?? 'WELLNESS',
+      createdAt,
+      updatedAt,
+    })));
   } catch (err) { next(err); }
 });
 
