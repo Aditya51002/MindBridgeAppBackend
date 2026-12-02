@@ -14,6 +14,10 @@ const envSchema = z.object({
   EMAIL_FROM: z.string().trim().default('no-reply@calmweek.example.com'),
   GEMINI_API_KEY: z.string().trim().optional(),
   AI_MODEL: z.string().trim().default('gemini-2.5-flash'),
+  AI_SERVICE_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+  AI_SERVICE_URL: z.string().trim().url().optional(),
+  AI_SERVICE_API_KEY: z.preprocess((value) => typeof value === 'string' && !value.trim() ? undefined : value, z.string().trim().min(32).optional()),
+  AI_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(60000),
   GOOGLE_PLACES_API_KEY: z.string().trim().optional(),
   FRONTEND_URL: z.string().trim().default('http://localhost:3000'),
 }).superRefine((config, ctx) => {
@@ -39,6 +43,10 @@ const envSchema = z.object({
       path: ['SMTP_HOST'],
       message: 'SMTP_HOST is required when SMTP credentials are configured',
     });
+  }
+
+  if (config.AI_SERVICE_ENABLED && (!config.AI_SERVICE_URL || !config.AI_SERVICE_API_KEY)) {
+    ctx.addIssue({ code: 'custom', path: ['AI_SERVICE_URL'], message: 'AI_SERVICE_URL and AI_SERVICE_API_KEY are required when AI_SERVICE_ENABLED=true' });
   }
 });
 

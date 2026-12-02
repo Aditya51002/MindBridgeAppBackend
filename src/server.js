@@ -2,6 +2,7 @@ import app from './app.js';
 import { connectDatabase, disconnectDatabase } from './config/database.js';
 import { env } from './config/env.js';
 import { logger } from './config/logger.js';
+import { ConversationMessage } from './models/ai.model.js';
 
 let server;
 let isShuttingDown = false;
@@ -36,6 +37,7 @@ async function shutdown(signal) {
 async function start() {
   try {
     await connectDatabase();
+    await ConversationMessage.createIndexes();
     server = app.listen(env.PORT, () => {
       logger.info({ port: env.PORT, env: env.NODE_ENV }, 'CalmWeek backend listening');
     });

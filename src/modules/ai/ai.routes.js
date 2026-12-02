@@ -5,14 +5,15 @@ import { env } from '../../config/env.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
 import { validateBody } from '../../middleware/validate.middleware.js';
 import { Conversation, ConversationMessage } from '../../models/ai.model.js';
-import { Assessment, MoodCheckIn } from '../../models/wellness.model.js';
-import { StudyTask } from '../../models/planner.model.js';
 import { AppError } from '../../utils/AppError.js';
+import { askRag } from '../../integrations/rag/rag.client.js';
+import { getPersonalContext } from './ai.context.service.js';
 
 const router = Router();
 const conversationSchema = z.object({ title: z.string().trim().min(1).max(200) });
 const messageSchema = z.object({
   content: z.string().trim().min(1).max(10000),
+  requestId: z.string().trim().min(1).max(100).optional(),
   context: z.object({
     includeMoodSummary: z.boolean().default(false),
     includeAssessmentSummary: z.boolean().default(false),
@@ -71,23 +72,6 @@ async function generateText(contents, { json = false, systemInstruction } = {}) 
   return text;
 }
 
-async function getPersonalContext(userId, context) {
-  const sections = [];
-  if (context.includeMoodSummary) {
-    const records = await MoodCheckIn.find({ userId, isDeleted: { $ne: true } }).sort({ localDate: -1 }).limit(7).lean();
-    sections.push(`Recent mood check-ins: ${JSON.stringify(records.map(({ localDate, mood, intensity, note }) => ({ localDate, mood, intensity, note })))}`);
-  }
-  if (context.includeAssessmentSummary) {
-    const records = await Assessment.find({ userId }).sort({ completedAt: -1 }).limit(3).lean();
-    sections.push(`Recent assessments: ${JSON.stringify(records.map(({ totalScore, resultCategory, assessmentVersion, completedAt }) => ({ totalScore, resultCategory, assessmentVersion, completedAt })))}`);
-  }
-  if (context.includeStudySummary) {
-    const records = await StudyTask.find({ userId, isDeleted: { $ne: true } }).sort({ scheduledDate: 1 }).limit(20).lean();
-    sections.push(`Study tasks: ${JSON.stringify(records.map(({ title, scheduledDate, status, priority }) => ({ title, scheduledDate, status, priority })))}`);
-  }
-  return sections.length ? `\n\nStudent context (use sensitively and only when relevant):\n${sections.join('\n')}` : '';
-}
-
 function asMessage(message) {
   return {
     id: String(message._id),
@@ -96,7 +80,21 @@ function asMessage(message) {
     role: message.role,
     content: message.content,
     createdAt: message.createdAt,
+    ...(message.sources?.length ? { sources: message.sources } : {}),
   };
+}
+
+function isDuplicateKey(err) {
+  return err?.code === 11000;
+}
+
+async function clearGeneratedResult(message) {
+  message.generatedAnswer = undefined;
+  message.generatedSources = undefined;
+  message.generatedAiMetadata = undefined;
+  message.errorCode = undefined;
+  message.status = 'COMPLETED';
+  await message.save();
 }
 
 router.use(authMiddleware);
@@ -135,24 +133,108 @@ router.post('/conversations/:conversationId/messages', validateBody(messageSchem
     if (!/^[a-f\d]{24}$/i.test(req.params.conversationId)) throw new AppError(404, 'NOT_FOUND', 'Conversation not found.');
     const conversation = await Conversation.findOne({ _id: req.params.conversationId, userId: req.user.id });
     if (!conversation) throw new AppError(404, 'NOT_FOUND', 'Conversation not found.');
-    const [history, personalContext] = await Promise.all([
-      ConversationMessage.find({ conversationId: conversation._id, userId: req.user.id }).sort({ createdAt: -1 }).limit(20).lean(),
-      getPersonalContext(req.user.id, req.body.context),
-    ]);
-    const contents = history.reverse().map((message) => ({
-      role: message.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: message.content }],
-    }));
-    contents.push({ role: 'user', parts: [{ text: `${req.body.content}${personalContext}` }] });
-    const assistantContent = await generateText(contents, {
-      systemInstruction: 'You are MindBridge, a supportive study and wellbeing companion for students. Be warm, practical, non-judgmental, and concise. Do not diagnose. For immediate danger, encourage contacting local emergency services or a trusted person.',
-    });
-    await ConversationMessage.create({ conversationId: conversation._id, userId: req.user.id, role: 'user', content: req.body.content });
-    const assistantMessage = await ConversationMessage.create({ conversationId: conversation._id, userId: req.user.id, role: 'assistant', content: assistantContent });
-    conversation.updatedAt = assistantMessage.createdAt;
-    await conversation.save();
-    res.json({ conversationId: String(conversation._id), message: asMessage(assistantMessage) });
-  } catch (err) { next(err); }
+    const requestId = req.body.requestId || randomUUID();
+    let userMessage = await ConversationMessage.findOne({ userId: req.user.id, requestId, role: 'user' });
+    if (userMessage && (String(userMessage.conversationId) !== String(conversation._id) || userMessage.content !== req.body.content)) {
+      throw new AppError(409, 'REQUEST_ID_CONFLICT', 'This request ID was already used for a different message.');
+    }
+    let createdThisCall = false;
+    if (!userMessage) {
+      try {
+        userMessage = await ConversationMessage.create({ conversationId: conversation._id, userId: req.user.id, role: 'user', content: req.body.content, requestId, status: 'PENDING', processingStartedAt: new Date() });
+        createdThisCall = true;
+      } catch (err) {
+        if (!isDuplicateKey(err)) throw err;
+        userMessage = await ConversationMessage.findOne({ userId: req.user.id, requestId, role: 'user' });
+        if (!userMessage || userMessage.content !== req.body.content || String(userMessage.conversationId) !== String(conversation._id)) {
+          throw new AppError(409, 'REQUEST_ID_CONFLICT', 'This request ID was already used for a different message.');
+        }
+      }
+    }
+
+    let priorAnswer = await ConversationMessage.findOne({ userId: req.user.id, requestId, role: 'assistant' });
+    if (priorAnswer) {
+      if (userMessage.status !== 'COMPLETED' || userMessage.generatedAnswer) await clearGeneratedResult(userMessage);
+      if (!conversation.updatedAt || new Date(conversation.updatedAt) < new Date(priorAnswer.createdAt)) {
+        conversation.updatedAt = priorAnswer.createdAt;
+        await conversation.save();
+      }
+      return res.json({ conversationId: String(conversation._id), message: asMessage(priorAnswer) });
+    }
+    if (userMessage.status === 'FAILED') {
+      userMessage = await ConversationMessage.findOneAndUpdate(
+        { _id: userMessage._id, status: 'FAILED', content: req.body.content },
+        { $set: { status: 'PENDING', processingStartedAt: new Date() }, $unset: { errorCode: 1 } },
+        { new: true }
+      );
+      if (!userMessage) throw new AppError(409, 'REQUEST_IN_PROGRESS', 'This message is already being processed.');
+    } else if (!createdThisCall && userMessage.status === 'PENDING' && !userMessage.generatedAnswer) {
+      throw new AppError(409, 'REQUEST_IN_PROGRESS', 'This message is already being processed.');
+    }
+    try {
+      conversation.updatedAt = userMessage.createdAt;
+      await conversation.save();
+      let assistantContent = userMessage.generatedAnswer;
+      let sources = userMessage.generatedSources;
+      let aiMetadata = userMessage.generatedAiMetadata;
+      if (!assistantContent) {
+        try {
+          const [history, personalContext] = await Promise.all([
+            ConversationMessage.find({ conversationId: conversation._id, userId: req.user.id, _id: { $ne: userMessage._id }, $or: [{ status: 'COMPLETED' }, { status: { $exists: false } }] }).sort({ createdAt: -1 }).limit(20).lean(),
+            getPersonalContext(req.user.id, req.body.context),
+          ]);
+          if (env.AI_SERVICE_ENABLED) {
+            const result = await askRag({
+              requestId,
+              userId: req.user.id,
+              conversationId: String(conversation._id),
+              message: req.body.content,
+              recentMessages: history.reverse().map(({ role, content }) => ({ role, content })),
+              context: personalContext,
+              options: { temperature: 0.2, maxTokens: 1024 },
+            });
+            assistantContent = result.answer;
+            sources = result.sources;
+            aiMetadata = { provider: result.provider, model: result.model, promptVersion: result.promptVersion };
+          } else {
+            const contents = history.reverse().map((message) => ({ role: message.role === 'assistant' ? 'model' : 'user', parts: [{ text: message.content }] }));
+            contents.push({ role: 'user', parts: [{ text: `${req.body.content}${Object.values(personalContext).join('\n')}` }] });
+            assistantContent = await generateText(contents, { systemInstruction: 'You are MindBridge, a supportive study and wellbeing companion for students. Be warm, practical, non-judgmental, and concise. Do not diagnose. For immediate danger, encourage contacting local emergency services or a trusted person.' });
+          }
+        } catch (err) {
+          userMessage.status = 'FAILED';
+          userMessage.errorCode = err.code || 'AI_REQUEST_FAILED';
+          await userMessage.save();
+          throw err;
+        }
+        userMessage.generatedAnswer = assistantContent;
+        userMessage.generatedSources = sources;
+        userMessage.generatedAiMetadata = aiMetadata;
+        await userMessage.save();
+      }
+      try {
+        priorAnswer = await ConversationMessage.create({ conversationId: conversation._id, userId: req.user.id, role: 'assistant', content: assistantContent, requestId, status: 'COMPLETED', sources, aiMetadata });
+      } catch (err) {
+        if (!isDuplicateKey(err)) throw err;
+        priorAnswer = await ConversationMessage.findOne({ userId: req.user.id, requestId, role: 'assistant' });
+        if (!priorAnswer) throw err;
+      }
+      await clearGeneratedResult(userMessage);
+      conversation.updatedAt = priorAnswer.createdAt;
+      await conversation.save();
+      return res.json({ conversationId: String(conversation._id), message: asMessage(priorAnswer) });
+    } catch (err) {
+      if (!userMessage.generatedAnswer && userMessage.status === 'PENDING') {
+        userMessage.status = 'FAILED';
+        userMessage.errorCode = err.code || 'MESSAGE_PERSISTENCE_FAILED';
+        await userMessage.save();
+      }
+      throw err;
+    }
+  } catch (err) {
+    if (!(err instanceof AppError)) return next(new AppError(503, 'MESSAGE_PERSISTENCE_FAILED', 'Message could not be saved. Retry with the same request ID.'));
+    next(err);
+  }
 });
 
 router.delete('/conversations/:conversationId', async (req, res, next) => {

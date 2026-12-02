@@ -117,8 +117,7 @@ Authorization: Bearer <JWT_ACCESS_TOKEN>
 }
 ```
 
-- `401 Unauthorized`: Password is incorrect.
-- `404 Not Found`: Account does not exist.
+- `401 Unauthorized`: Invalid email or password (same response for unknown accounts and incorrect passwords).
 
 ### 1.3 Request Password Reset
 - **Endpoint:** `POST /api/v1/auth/reset-password`
@@ -134,7 +133,7 @@ Authorization: Bearer <JWT_ACCESS_TOKEN>
 **Response (`200 OK`)**
 ```json
 {
-  "message": "Password reset instructions sent.",
+  "message": "If an account exists, password reset instructions will be sent to your email.",
   "success": true
 }
 ```
@@ -219,6 +218,7 @@ SMTP must be configured for delivery; delivery failures return `503 Service Unav
 **Request (`SendMessageRequest`)**
 ```json
 {
+  "requestId": "1ce6d981-05ef-4457-90a7-7129651c631c",
   "content": "Create a study plan for my upcoming exams.",
   "context": {
     "includeMoodSummary": true,
@@ -228,6 +228,7 @@ SMTP must be configured for delivery; delivery failures return `503 Service Unav
 }
 ```
 *Note: `context` (`ContextPayloadDto?`) is optional.*
+`requestId` is optional and enables safe retries; clients that omit it retain the existing behavior. The backend persists each user message as `PENDING` before generation, then marks it `COMPLETED` or `FAILED`. A repeated completed `requestId` returns its existing assistant message.
 
 **Response (`200 OK` / `SendMessageResponse`)**
 ```json
@@ -243,6 +244,7 @@ SMTP must be configured for delivery; delivery failures return `503 Service Unav
   }
 }
 ```
+Assistant messages may include a `sources` array when Python RAG retrieved approved material. Its items contain `documentId`, `title`, `page`, and `snippet`; it is omitted when no suitable source was retrieved.
 *Note for Study Plan in Chat:* Currently, `ChatScreen.kt` also detects assistant `content` that is a JSON string matching `GeneratedStudyPlan` (see Section 3.1) and renders `StudyPlanPreviewCard`.
 
 ### 2.5 Delete Conversation

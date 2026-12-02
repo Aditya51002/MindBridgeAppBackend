@@ -134,15 +134,15 @@ describe('Phase 2 Authentication & Security', () => {
       expect(res.body.code).toBe('BAD_REQUEST');
     });
 
-    test('rejects duplicate email with 400', async () => {
+    test('rejects duplicate email with 409', async () => {
       mockUserModel.findOne.mockResolvedValueOnce({ _id: 'existing' });
       const res = await postAuth(app, '/api/v1/auth/register').send({
         fullName: 'Alex Smith',
         email: 'alex@university.edu',
         password: 'SecurePassword123!',
       });
-      expect(res.status).toBe(400);
-      expect(res.body.code).toBe('BAD_REQUEST');
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('CONFLICT');
     });
 
     test('handles database failure with 500', async () => {

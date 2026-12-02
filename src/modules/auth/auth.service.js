@@ -71,7 +71,8 @@ export async function registerUser({ fullName, email, password }) {
 export async function loginUser({ email, password }) {
   const user = await User.findOne({ email }).select('+passwordHash');
   if (!user) {
-    throw new AppError(404, 'NOT_FOUND', 'Account not found.');
+    await bcrypt.hash(password, BCRYPT_ROUNDS);
+    throw new AppError(401, 'UNAUTHORIZED', 'Invalid email or password.');
   }
 
   const isMatch = await bcrypt.compare(password, user.passwordHash);
@@ -119,7 +120,7 @@ export async function requestPasswordReset({ email }, deps = {}) {
   }
 
   return {
-    message: 'Password reset instructions sent.',
+    message: 'If an account exists, password reset instructions will be sent to your email.',
     success: true,
   };
 }

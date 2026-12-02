@@ -44,8 +44,12 @@ cp .env.example .env
 | `SMTP_PORT` | No | SMTP server port (default: `587`; TLS is used automatically on `465`) |
 | `SMTP_USER` / `SMTP_PASS` | Optional pair | SMTP authentication credentials; set both or neither |
 | `EMAIL_FROM` | No | Sender address for reset email |
-| `GEMINI_API_KEY` | No | AI provider key for later phases |
+| `GEMINI_API_KEY` | No | Existing Gemini provider key for chat while Python is disabled and for study-plan generation |
 | `AI_MODEL` | No | AI model name (default: `gemini-2.5-flash`) |
+| `AI_SERVICE_ENABLED` | No | Set `true` to route chat generation to internal Python RAG (default `false`, preserving current Gemini chat) |
+| `AI_SERVICE_URL` | When enabled | Internal FastAPI URL; never send it to Android |
+| `AI_SERVICE_API_KEY` | When enabled | Shared Node-to-Python secret; keep server-side only |
+| `AI_SERVICE_TIMEOUT_MS` | No | Python request timeout in milliseconds (default `60000`) |
 
 JWT secrets must be at least 32 characters in every environment where supplied and are required in development and production. Keep `.env` private; never commit real secrets. SMTP is optional to start the backend, but must be configured for password-reset requests to send email.
 
@@ -116,3 +120,11 @@ Example response (`200 OK`):
   "timestamp": "2026-11-28T10:30:00Z"
 }
 ```
+
+## Python RAG integration
+
+Chat continues to use Gemini until `AI_SERVICE_ENABLED=true`. To enable Python chat, configure `AI_SERVICE_URL` and `AI_SERVICE_API_KEY` in Node and matching `SERVICE_API_KEY` and `GROQ_API_KEY` in `RAG-Based-AI-Service`. The Node API remains the only client-facing API; it derives user identity from JWT auth and sends recent persisted messages plus only requested, MongoDB-derived summaries. Study-plan generation remains on its existing Gemini route.
+
+Message sends accept an optional `requestId`. Node stores the user message as `PENDING` before model generation, then marks it `COMPLETED` after storing the assistant answer, or `FAILED` with a safe code on error. Repeating a completed request ID returns the stored answer. Existing Android requests without request IDs remain valid. For Render, use the Python private service URL and mount a persistent disk at `/var/data` with `CHROMA_DIR=/var/data/chroma`.
+
+Node creates the unique `(userId, requestId, role)` message index before listening. It stores a successful model result on the pending user record before inserting the assistant record, allowing same-ID retries to finish persistence without another inference when the assistant insert fails. Exactly-once provider execution cannot be guaranteed if MongoDB is unavailable before that result is durably cached; clients must reuse the same request ID for deduplication. A process crash before inference/cache leaves a pending record that needs operational reconciliation rather than automatic re-inference.
