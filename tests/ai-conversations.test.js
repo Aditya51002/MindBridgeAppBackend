@@ -63,10 +63,10 @@ describe('AI conversation types', () => {
       .send({ type: 'STUDY_PLANNER', title: null });
 
     expect(response.status).toBe(201);
-    expect(response.body).toMatchObject({ title: null, type: 'STUDY_PLANNER' });
+    expect(response.body).toMatchObject({ title: 'Study Plan Session', type: 'STUDY_PLANNER' });
     expect(Conversation.create).toHaveBeenCalledWith({
       userId: 'user-a',
-      title: null,
+      title: 'Study Plan Session',
       type: 'STUDY_PLANNER',
     });
   });

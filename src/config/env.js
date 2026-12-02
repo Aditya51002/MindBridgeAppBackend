@@ -18,6 +18,7 @@ const envSchema = z.object({
   AI_SERVICE_URL: z.string().trim().url().optional(),
   AI_SERVICE_API_KEY: z.preprocess((value) => typeof value === 'string' && !value.trim() ? undefined : value, z.string().trim().min(32).optional()),
   AI_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(60000),
+  STUDY_PLAN_HISTORY_DAYS: z.coerce.number().int().min(7).max(90).default(30),
   GOOGLE_PLACES_API_KEY: z.string().trim().optional(),
   FRONTEND_URL: z.string().trim().default('http://localhost:3000'),
 }).superRefine((config, ctx) => {

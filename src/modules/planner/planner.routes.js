@@ -32,19 +32,53 @@ const sessionSchema = z.object({
   status: z.enum(['SCHEDULED', 'COMPLETED', 'CANCELLED']).optional(),
 });
 
-function crud(model, path, schema) {
+const planTransitions = {
+  DRAFT: ['ACCEPTED', 'REJECTED'],
+  ACCEPTED: ['ACTIVE', 'COMPLETED', 'ARCHIVED'],
+  ACTIVE: ['COMPLETED', 'ARCHIVED'],
+  COMPLETED: ['ARCHIVED'],
+  REJECTED: ['ARCHIVED'],
+  ARCHIVED: [],
+};
+
+async function updateStudyPlan(req) {
+  const plan = await StudyPlan.findOne({ _id: req.params.id, userId: req.user.id });
+  if (!plan) return null;
+
+  const currentStatus = plan.status ?? 'DRAFT';
+  const nextStatus = req.body.status;
+  if (nextStatus && nextStatus !== currentStatus && !planTransitions[currentStatus]?.includes(nextStatus)) {
+    throw new AppError(409, 'INVALID_PLAN_TRANSITION', `Study plan cannot move from ${currentStatus} to ${nextStatus}.`);
+  }
+
+  Object.assign(plan, req.body);
+  if (nextStatus === 'ACCEPTED' && !plan.acceptedAt) plan.acceptedAt = new Date();
+  if (nextStatus === 'REJECTED' && !plan.rejectedAt) plan.rejectedAt = new Date();
+  if (nextStatus === 'ARCHIVED' && !plan.archivedAt) plan.archivedAt = new Date();
+  await plan.save();
+  return plan;
+}
+
+function crud(model, path, schema, { createDocument, updateDocument } = {}) {
   const router = Router();
   router.get(path, async (req, res, next) => {
     try { res.json(await model.find({ userId: req.user.id, isDeleted: { $ne: true } }).sort({ createdAt: -1 })); }
     catch (err) { next(err); }
   });
   router.post(path, validateBody(schema), async (req, res, next) => {
-    try { res.status(201).json(await model.create({ ...req.body, userId: req.user.id })); }
+    try {
+      const document = createDocument
+        ? await createDocument(req)
+        : await model.create({ ...req.body, userId: req.user.id });
+      res.status(201).json(document);
+    }
     catch (err) { next(err); }
   });
   router.patch(`${path}/:id`, validateBody(schema.partial()), async (req, res, next) => {
     try {
-      const document = await model.findOneAndUpdate({ _id: req.params.id, userId: req.user.id }, req.body, { new: true, runValidators: true });
+      const document = updateDocument
+        ? await updateDocument(req)
+        : await model.findOneAndUpdate({ _id: req.params.id, userId: req.user.id }, req.body, { new: true, runValidators: true });
       if (!document) throw new AppError(404, 'NOT_FOUND', 'Resource not found.');
       res.json(document);
     } catch (err) { next(err); }
@@ -68,7 +102,15 @@ function crud(model, path, schema) {
 const router = Router();
 router.use(authMiddleware);
 router.use(crud(Subject, '/subjects', subjectSchema));
-router.use(crud(StudyPlan, '/study-plans', planSchema));
+router.use(crud(StudyPlan, '/study-plans', planSchema, {
+  createDocument: async (req) => {
+    if (req.body.status && req.body.status !== 'DRAFT') {
+      throw new AppError(400, 'BAD_REQUEST', 'New study plans must start as DRAFT.');
+    }
+    return StudyPlan.create({ ...req.body, userId: req.user.id, status: 'DRAFT' });
+  },
+  updateDocument: updateStudyPlan,
+}));
 router.use(crud(StudyTask, '/tasks', taskSchema));
 router.use(crud(StudySession, '/sessions', sessionSchema));
 export default router;

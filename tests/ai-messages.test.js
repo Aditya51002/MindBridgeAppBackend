@@ -25,6 +25,9 @@ const baseFindOne = findOne.getMockImplementation();
 const Conversation = {
   findOne: jest.fn(async ({ _id, userId }) => state.conversations.find((conversation) => conversation._id === _id && conversation.userId === userId) ?? null),
 };
+const StudyPlan = { create: jest.fn() };
+const StudySession = { find: jest.fn() };
+const Subject = { find: jest.fn() };
 const ConversationMessage = {
   findOne,
   find: jest.fn((filter) => makeQuery(state.messages.filter((record) => {
@@ -67,9 +70,9 @@ const StudyTask = fixtureModel('study');
 const askRag = jest.fn();
 
 jest.unstable_mockModule('../src/models/ai.model.js', () => ({ Conversation, ConversationMessage }));
-jest.unstable_mockModule('../src/models/wellness.model.js', () => ({ MoodCheckIn, Assessment }));
-jest.unstable_mockModule('../src/models/planner.model.js', () => ({ StudyTask }));
-jest.unstable_mockModule('../src/integrations/rag/rag.client.js', () => ({ askRag }));
+jest.unstable_mockModule('../src/models/wellness.model.js', () => ({ MoodCheckIn, Assessment, JournalEntry: {} }));
+jest.unstable_mockModule('../src/models/planner.model.js', () => ({ StudyPlan, StudySession, StudyTask, Subject }));
+jest.unstable_mockModule('../src/integrations/rag/rag.client.js', () => ({ askRag, retrieveRag: jest.fn() }));
 
 const jwt = (await import('jsonwebtoken')).default;
 const { default: aiRouter } = await import('../src/modules/ai/ai.routes.js');
@@ -83,6 +86,7 @@ app.use(errorMiddleware);
 
 const conversationA = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const conversationB = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+const conversationC = 'cccccccccccccccccccccccc';
 const token = (userId) => jwt.sign({ sub: userId }, process.env.JWT_SECRET);
 const send = (userId, conversationId, body) => request(app)
   .post(`/api/v1/ai/conversations/${conversationId}/messages`)
@@ -99,8 +103,9 @@ describe('AI message persistence, idempotency, and context isolation', () => {
   beforeEach(() => {
     state.messages = [];
     state.conversations = [
-      { _id: conversationA, userId: 'user-a', updatedAt: new Date(), async save() { return this; } },
-      { _id: conversationB, userId: 'user-b', updatedAt: new Date(), async save() { return this; } },
+      { _id: conversationA, userId: 'user-a', type: 'WELLNESS', updatedAt: new Date(), async save() { return this; } },
+      { _id: conversationB, userId: 'user-b', type: 'STUDY_PLANNER', updatedAt: new Date(), async save() { return this; } },
+      { _id: conversationC, userId: 'user-a', type: 'STUDY_PLANNER', updatedAt: new Date(), async save() { return this; } },
     ];
     state.fixtures = {};
     state.failAssistantCreate = 0;
@@ -126,6 +131,17 @@ describe('AI message persistence, idempotency, and context isolation', () => {
     expect(conflict.status).toBe(409);
     expect(askRag).toHaveBeenCalledTimes(1);
     expect(state.messages).toHaveLength(2);
+  });
+
+  test('uses the persisted conversation type and ignores a client override', async () => {
+    await send('user-a', conversationA, {
+      requestId: 'req-wellness',
+      content: 'I feel overwhelmed',
+      conversationType: 'STUDY_PLANNER',
+    });
+    await send('user-a', conversationC, { requestId: 'req-study', content: 'Help me study' });
+
+    expect(askRag.mock.calls.map(([payload]) => payload.conversationType)).toEqual(['WELLNESS', 'STUDY_PLANNER']);
   });
 
   test('marks inference timeout failed and permits a same-ID retry', async () => {
@@ -213,8 +229,8 @@ describe('AI message persistence, idempotency, and context isolation', () => {
     const contextFlags = { includeMoodSummary: true, includeAssessmentSummary: true, includeStudySummary: true, moodSummary: 'client override' };
     await send('user-a', conversationA, { requestId: 'req-context-a', content: 'Help me plan', context: contextFlags });
     await send('user-b', conversationB, { requestId: 'req-context-b', content: 'Help me plan', context: contextFlags });
-    const contextA = askRag.mock.calls[0][0].context.summary;
-    const contextB = askRag.mock.calls[1][0].context.summary;
+    const contextA = Object.values(askRag.mock.calls[0][0].context).join('\n');
+    const contextB = Object.values(askRag.mock.calls[1][0].context).join('\n');
     expect(contextA).toContain('User A study task');
     expect(contextA).not.toContain('User B');
     expect(contextA).not.toContain('private note');

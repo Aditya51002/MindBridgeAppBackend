@@ -13,6 +13,7 @@ const request = {
   requestId: 'req-1',
   userId: 'user-1',
   conversationId: 'conversation-1',
+  conversationType: 'WELLNESS',
   message: 'Explain photosynthesis',
   recentMessages: [],
   context: {},
@@ -20,6 +21,7 @@ const request = {
 };
 const response = {
   requestId: 'req-1',
+  conversationType: 'WELLNESS',
   answer: 'Plants convert light into chemical energy.',
   sources: [],
   confidence: { level: 'LOW' },
@@ -59,6 +61,26 @@ describe('RAG integration client', () => {
   test('maps Python network timeout to a safe timeout error', async () => {
     jest.spyOn(globalThis, 'fetch').mockRejectedValue(Object.assign(new Error('secret provider detail'), { name: 'TimeoutError' }));
     await expect(askRag(request)).rejects.toMatchObject({ status: 504, code: 'AI_SERVICE_TIMEOUT' });
+  });
+
+  test('uses the retrieval-only endpoint and validates its response', async () => {
+    const { retrieveRag } = await import('../src/integrations/rag/rag.client.js');
+    const retrieval = {
+      requestId: 'plan-1',
+      userId: 'user-1',
+      query: 'Exam preparation and memory techniques',
+      conversationType: 'STUDY_PLANNER',
+      limit: 5,
+    };
+    const result = {
+      requestId: 'plan-1',
+      conversationType: 'STUDY_PLANNER',
+      sources: [{ documentId: 'doc-1', title: 'Learning', snippet: 'Spaced practice' }],
+    };
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, json: async () => result });
+    await expect(retrieveRag(retrieval)).resolves.toEqual(result);
+    expect(fetch.mock.calls[0][0]).toMatch(/\/retrieve$/);
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual(retrieval);
   });
 
   test('requires private service configuration when enabled', () => {

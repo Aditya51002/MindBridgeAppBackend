@@ -12,7 +12,11 @@ const studyPlanSchema = new mongoose.Schema({
   title: { type: String, required: true, maxlength: 300 },
   summary: { type: String, maxlength: 2000 },
   status: { type: String, enum: ['DRAFT', 'ACCEPTED', 'ACTIVE', 'COMPLETED', 'ARCHIVED', 'REJECTED'], default: 'DRAFT' },
+  acceptedAt: { type: Date },
+  rejectedAt: { type: Date },
+  archivedAt: { type: Date },
   sessions: [{ type: mongoose.Schema.Types.Mixed }],
+  educationalSources: [{ type: mongoose.Schema.Types.Mixed }],
 }, timestamps);
 
 const taskSchema = new mongoose.Schema({

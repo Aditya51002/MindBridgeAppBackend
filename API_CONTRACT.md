@@ -1,6 +1,6 @@
 # CalmWeek (MindBridge) — Backend API Specification & Contract
 
-> **Last Updated:** 2026-12-01  
+> **Last Updated:** 2026-12-02
 > **Maintenance Rule:** Update this document whenever a new feature, DTO, or endpoint is added so Android and Backend stay aligned.
 
 This document is the single source of truth for REST API endpoints, request/response JSON contracts, validation rules, and current implementation status between the **MindBridge Android app** and the **CalmWeek Node.js/Express backend**.
@@ -156,7 +156,7 @@ SMTP must be configured for delivery; delivery failures return `503 Service Unav
   "type": "WELLNESS"
 }
 ```
-`title` is nullable and optional. `type` is `WELLNESS` or `STUDY_PLANNER`; it defaults to `WELLNESS` when omitted.
+`title` is nullable and optional. When omitted, the backend supplies a type-specific default title. `type` is `WELLNESS` or `STUDY_PLANNER`; it defaults to `WELLNESS` when omitted.
 
 **Response (`201 Created` / `ConversationDto`)**
 ```json
@@ -248,7 +248,7 @@ SMTP must be configured for delivery; delivery failures return `503 Service Unav
   }
 }
 ```
-Assistant messages may include a `sources` array when Python RAG retrieved approved material. Its items contain `documentId`, `title`, `page`, and `snippet`; it is omitted when no suitable source was retrieved.
+Conversation type is persisted when the conversation is created and is authoritative for later message generation; message requests do not choose or override it. The Node backend forwards the stored type to the corresponding Python prompt and retrieval pipeline when `AI_SERVICE_ENABLED=true`, or selects a type-specific Gemini instruction when Python is disabled. Assistant messages may include a `sources` array when approved Python RAG material was retrieved. Its items contain `documentId`, `title`, `page`, and `snippet`; it is omitted when no suitable source was retrieved.
 *Note for Study Plan in Chat:* Currently, `ChatScreen.kt` also detects assistant `content` that is a JSON string matching `GeneratedStudyPlan` (see Section 3.1) and renders `StudyPlanPreviewCard`.
 
 ### 2.5 Delete Conversation
@@ -276,14 +276,17 @@ Empty body or `{ "success": true }`.
     { "id": "subj_001", "name": "Java Programming" },
     { "id": "subj_002", "name": "Database Management Systems" }
   ],
-  "availabilityContext": "5 hours daily"
+  "availabilityContext": "5 hours daily",
+  "includeJournalContext": false
 }
 ```
+
+`includeJournalContext` is optional and defaults to `false`. The backend combines request details with bounded, authenticated-user task, session, mood, assessment, plan, and subject history. Journal excerpts are excluded unless explicitly opted in. The history window is configured with `STUDY_PLAN_HISTORY_DAYS` (default 30 days; allowed 7–90). Approved educational RAG sources are retrieved from the internal Python service when enabled; otherwise no educational sources are available. Missing personal data is represented as unavailable rather than inferred.
 
 **Response (`200 OK` / `GeneratePlanResponse`)**
 ```json
 {
-  "planId": "plan_987654321",
+  "planId": "65a000000000000000000001",
   "title": "Personalized Exam Preparation Plan",
   "summary": "A proposed timetable tailored to your upcoming examinations and available study hours.",
   "status": "DRAFT",
@@ -322,6 +325,12 @@ Empty body or `{ "success": true }`.
 - `startTime`, `endTime`: `HH:mm`
 - `sessionType`: `"FOCUS"` | `"SHORT_BREAK"` | `"LONG_BREAK"`
 - `priority`: `"LOW"` | `"MEDIUM"` | `"HIGH"`
+
+The generated plan is persisted server-side as `DRAFT`; `planId` is its MongoDB identifier. `PATCH /api/v1/planner/study-plans/{planId}` updates this same plan: the Android client sends the edited sessions with `status: "ACCEPTED"` or sends `status: "REJECTED"`. A draft may be accepted or rejected; accepted plans can move to active, completed, or archived, and rejected/completed plans can be archived. Invalid transitions return `409 INVALID_PLAN_TRANSITION`. The acceptance response includes the updated persisted plan; task creation/sync remains on the existing planner/sync flow.
+
+### Internal Python RAG service (Node-to-service only)
+
+The Python service is not called directly by Android. Node authenticates users and calls its service-key-protected `POST /ask`, `POST /retrieve`, and `POST /ingest` routes. `/ask` requires `conversationType` (`WELLNESS` or `STUDY_PLANNER`); `/retrieve` returns approved source snippets without generation for structured plan creation. Qdrant retrieval remains scoped to approved global resources and the authenticated user's private tenant. Global resources may be tagged `WELLNESS`, `EDUCATIONAL`, or `GENERAL`; unclassified resources default to `GENERAL`.
 
 ---
 
@@ -433,6 +442,7 @@ For new endpoints, return appropriate HTTP status codes and adhere to:
 
 ## 8. Changelog
 
+- **2026-12-02:** Documented type-specific AI pipelines, bounded/personalized study-plan context, retrieval-only Python RAG use, and persisted plan lifecycle updates.
 - **2026-12-02:** Implemented authenticated offline sync and AI companion/study-plan generation routes; documented backend auth behavior.
 - **2026-12-02:** Added AI conversation types and optional type filtering to match Android Retrofit requests.
 

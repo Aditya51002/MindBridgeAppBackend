@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 
 const conversationSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-  title: { type: String, default: null, trim: true, maxlength: 200 },
+  title: { type: String, required: true, trim: true, maxlength: 200 },
   type: { type: String, enum: ['WELLNESS', 'STUDY_PLANNER'], default: 'WELLNESS' },
 }, { timestamps: true });
 

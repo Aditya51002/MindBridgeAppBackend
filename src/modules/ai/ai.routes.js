@@ -5,9 +5,11 @@ import { env } from '../../config/env.js';
 import { authMiddleware } from '../../middleware/auth.middleware.js';
 import { validateBody } from '../../middleware/validate.middleware.js';
 import { Conversation, ConversationMessage } from '../../models/ai.model.js';
+import { StudyPlan } from '../../models/planner.model.js';
 import { AppError } from '../../utils/AppError.js';
-import { askRag } from '../../integrations/rag/rag.client.js';
+import { askRag, retrieveRag } from '../../integrations/rag/rag.client.js';
 import { getPersonalContext } from './ai.context.service.js';
+import { buildStudyPlanContext } from './study-plan-context.service.js';
 
 const router = Router();
 const conversationTypeSchema = z.enum(['WELLNESS', 'STUDY_PLANNER']);
@@ -28,6 +30,7 @@ const generatePlanSchema = z.object({
   studentRequirements: z.string().trim().min(1).max(5000),
   existingSubjects: z.array(z.object({ id: z.string().min(1), name: z.string().trim().min(1).max(200) })).max(100),
   availabilityContext: z.string().trim().max(5000),
+  includeJournalContext: z.boolean().default(false),
 });
 const generatedSessionSchema = z.object({
   temporaryId: z.string().optional(),
@@ -106,7 +109,7 @@ router.post('/conversations', validateBody(conversationSchema), async (req, res,
   try {
     const conversation = await Conversation.create({
       userId: req.user.id,
-      title: req.body.title ?? null,
+      title: req.body.title ?? (req.body.type === 'STUDY_PLANNER' ? 'Study Plan Session' : 'Wellness Chat'),
       type: req.body.type,
     });
     res.status(201).json({
@@ -130,7 +133,7 @@ router.get('/conversations', async (req, res, next) => {
     res.json(conversations.map(({ _id, userId, title, type: conversationType, createdAt, updatedAt }) => ({
       id: String(_id),
       userId: String(userId),
-      title: title ?? null,
+      title: title ?? (conversationType === 'STUDY_PLANNER' ? 'Study Plan Session' : 'Wellness Chat'),
       type: conversationType ?? 'WELLNESS',
       createdAt,
       updatedAt,
@@ -203,11 +206,13 @@ router.post('/conversations/:conversationId/messages', validateBody(messageSchem
             ConversationMessage.find({ conversationId: conversation._id, userId: req.user.id, _id: { $ne: userMessage._id }, $or: [{ status: 'COMPLETED' }, { status: { $exists: false } }] }).sort({ createdAt: -1 }).limit(20).lean(),
             getPersonalContext(req.user.id, req.body.context),
           ]);
+          const conversationType = conversation.type ?? 'WELLNESS';
           if (env.AI_SERVICE_ENABLED) {
             const result = await askRag({
               requestId,
               userId: req.user.id,
               conversationId: String(conversation._id),
+              conversationType,
               message: req.body.content,
               recentMessages: history.reverse().map(({ role, content }) => ({ role, content })),
               context: personalContext,
@@ -215,11 +220,19 @@ router.post('/conversations/:conversationId/messages', validateBody(messageSchem
             });
             assistantContent = result.answer;
             sources = result.sources;
-            aiMetadata = { provider: result.provider, model: result.model, promptVersion: result.promptVersion };
+            aiMetadata = {
+              provider: result.provider,
+              model: result.model,
+              promptVersion: result.promptVersion,
+              conversationType,
+            };
           } else {
             const contents = history.reverse().map((message) => ({ role: message.role === 'assistant' ? 'model' : 'user', parts: [{ text: message.content }] }));
-            contents.push({ role: 'user', parts: [{ text: `${req.body.content}${Object.values(personalContext).join('\n')}` }] });
-            assistantContent = await generateText(contents, { systemInstruction: 'You are MindBridge, a supportive study and wellbeing companion for students. Be warm, practical, non-judgmental, and concise. Do not diagnose. For immediate danger, encourage contacting local emergency services or a trusted person.' });
+            contents.push({ role: 'user', parts: [{ text: `${req.body.content}\n\nAuthorized personal context: ${JSON.stringify(personalContext)}` }] });
+            const systemInstruction = conversationType === 'STUDY_PLANNER'
+              ? 'You are MindBridge, a practical academic coach. Ground advice in the student’s goals, deadlines, actual study history, and realistic available time. Encourage breaks and sustainable routines, do not infer ability or diagnose from mood, and do not guarantee results.'
+              : 'You are MindBridge, a warm and non-judgmental wellbeing companion. Understand the student’s concern before offering coping exercises, respect their autonomy, and do not turn every conversation into productivity advice. Never diagnose. For immediate danger, encourage local emergency services and a trusted person.';
+            assistantContent = await generateText(contents, { systemInstruction });
           }
         } catch (err) {
           userMessage.status = 'FAILED';
@@ -269,8 +282,40 @@ router.delete('/conversations/:conversationId', async (req, res, next) => {
 
 router.post('/study-plans/generate', validateBody(generatePlanSchema), async (req, res, next) => {
   try {
-    const prompt = `Create a realistic study plan for a student. Return JSON with exactly this shape: {"title":"string","summary":"string","sessions":[{"temporaryId":"string","subjectId":"string or null","title":"string","description":"string","date":"YYYY-MM-DD","startTime":"HH:mm","endTime":"HH:mm","durationMinutes":60,"sessionType":"FOCUS|SHORT_BREAK|LONG_BREAK","priority":"LOW|MEDIUM|HIGH"}]}. Use only the supplied subjects when assigning subjectId. Do not invent dates earlier than today.\nStudent requirements: ${req.body.studentRequirements}\nExisting subjects: ${JSON.stringify(req.body.existingSubjects)}\nAvailability: ${req.body.availabilityContext}`;
-    const raw = await generateText([{ role: 'user', parts: [{ text: prompt }] }], { json: true });
+    const [personalContext, retrieval] = await Promise.all([
+      buildStudyPlanContext(req.user.id, { includeJournalContext: req.body.includeJournalContext }),
+      env.AI_SERVICE_ENABLED
+        ? retrieveRag({
+          requestId: randomUUID(),
+          userId: req.user.id,
+          query: [req.body.studentRequirements, ...req.body.existingSubjects.map(({ name }) => name)].join('\n').slice(0, 5000),
+          conversationType: 'STUDY_PLANNER',
+          limit: 5,
+        })
+        : Promise.resolve({ sources: [] }),
+    ]);
+    const today = new Date().toISOString().slice(0, 10);
+    const generationContext = {
+      today,
+      studentRequirements: req.body.studentRequirements,
+      studentProvidedSubjects: req.body.existingSubjects,
+      availabilityContext: req.body.availabilityContext || 'Unavailable; do not assume a daily study-hour limit.',
+      personalContext,
+      educationalSources: retrieval.sources.map(({ documentId, title, page, snippet }) => ({
+        documentId,
+        title,
+        page,
+        excerpt: snippet,
+      })),
+      educationalSourcesStatus: !env.AI_SERVICE_ENABLED
+        ? 'RAG service is disabled; no approved educational material was retrieved.'
+        : retrieval.sources.length
+          ? 'Approved educational material retrieved.'
+          : 'No suitable approved educational material was retrieved.',
+    };
+    const systemInstruction = 'Create an evidence-based, realistic study plan. Return only JSON with title, summary, and sessions. The summary must briefly explain significant workload adjustments. Use available data only; never invent deadlines, preferences, subject weaknesses, or context. Respect current commitments, make recovery time possible, and adapt workload to actual completion history. A single negative mood entry must not automatically reduce the plan. Use mood and stress only as non-clinical context. Do not guarantee academic results. Clearly distinguish educational source evidence from personal context. If context is unavailable, state that in the summary rather than guessing.';
+    const prompt = `Return JSON with exactly this shape: {"title":"string","summary":"string","sessions":[{"temporaryId":"string","subjectId":"string or null","title":"string","description":"string","date":"YYYY-MM-DD","startTime":"HH:mm","endTime":"HH:mm","durationMinutes":60,"sessionType":"FOCUS|SHORT_BREAK|LONG_BREAK","priority":"LOW|MEDIUM|HIGH"}]}. Use only supplied subject IDs. Dates must not be earlier than today. Keep the sessions realistic for the provided availability and existing commitments. Context: ${JSON.stringify(generationContext)}`;
+    const raw = await generateText([{ role: 'user', parts: [{ text: prompt }] }], { json: true, systemInstruction });
     let decoded;
     try { decoded = JSON.parse(raw); }
     catch { throw new AppError(502, 'BAD_GATEWAY', 'AI service returned an invalid study plan. Please try again.'); }
@@ -279,12 +324,29 @@ router.post('/study-plans/generate', validateBody(generatePlanSchema), async (re
     if (plan.sessions.some((session) => session.subjectId != null && !allowedSubjectIds.has(session.subjectId))) {
       throw new AppError(502, 'BAD_GATEWAY', 'AI service returned a study plan with an unknown subject. Please try again.');
     }
-    res.json({
-      planId: randomUUID(),
+    if (plan.sessions.some((session) => session.date < today)) {
+      throw new AppError(502, 'BAD_GATEWAY', 'AI service returned a study plan with a past session date. Please try again.');
+    }
+    const sessions = plan.sessions.map((session) => ({
+      ...session,
+      temporaryId: randomUUID(),
+      subjectId: session.subjectId ?? '',
+      description: session.description ?? '',
+    }));
+    const savedPlan = await StudyPlan.create({
+      userId: req.user.id,
       title: plan.title,
       summary: plan.summary,
       status: 'DRAFT',
-      sessions: plan.sessions.map((session) => ({ ...session, temporaryId: randomUUID() })),
+      sessions,
+      educationalSources: retrieval.sources,
+    });
+    res.json({
+      planId: String(savedPlan._id),
+      title: plan.title,
+      summary: plan.summary,
+      status: 'DRAFT',
+      sessions,
     });
   } catch (err) {
     if (err instanceof ZodError) return next(new AppError(502, 'BAD_GATEWAY', 'AI service returned an invalid study plan. Please try again.'));
