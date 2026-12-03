@@ -45,20 +45,23 @@ const conversationSchema = z.object({
 });
 const messageSchema = z.object({
   content: z.string().trim().min(1).max(10000),
-  requestId: z.string().trim().min(1).max(100).optional(),
-  context: z.object({
-    includeMoodSummary: z.boolean().default(false),
-    includeAssessmentSummary: z.boolean().default(false),
-    includeStudySummary: z.boolean().default(false),
-  }).default({}),
+  requestId: z.string().trim().min(1).max(100).nullish(),
+  context: z.preprocess(
+    (value) => (value == null ? {} : value),
+    z.object({
+      includeMoodSummary: z.boolean().default(false),
+      includeAssessmentSummary: z.boolean().default(false),
+      includeStudySummary: z.boolean().default(false),
+    }),
+  ).default({}),
 });
 
 const generatePlanSchema = z.object({
   studentRequirements: z.string().trim().min(1).max(5000),
   existingSubjects: z.array(z.object({ id: z.string().min(1), name: z.string().trim().min(1).max(200) })).max(100),
   availabilityContext: z.string().trim().max(5000),
-  includeJournalContext: z.boolean().default(false),
-  timezone: z.string().trim().optional(),
+  includeJournalContext: z.preprocess((value) => (value == null ? false : value), z.boolean()).default(false),
+  timezone: z.string().trim().nullish(),
 });
 
 const voiceSessionBodySchema = z.object({

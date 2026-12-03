@@ -288,4 +288,17 @@ describe('AI message persistence, idempotency, and context isolation', () => {
     expect(askRag.mock.calls[0][0].context.assessmentSummary).toContain('"preferences":null');
     expect(askRag.mock.calls[0][0].context.assessmentSummary).toContain('non-clinical');
   });
+
+  test('accepts serialized null requestId and context from mobile clients', async () => {
+    const response = await send('user-a', conversationA, {
+      requestId: null,
+      content: 'Hello from Android',
+      context: null,
+    });
+    expect(response.status).toBe(200);
+    expect(askRag).toHaveBeenCalledWith(expect.objectContaining({
+      message: 'Hello from Android',
+      context: {},
+    }));
+  });
 });
